@@ -1,0 +1,78 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { readDB } from "@/lib/db";
+import { EmptyState, ProductCard, ReportButton, VerifiedBadge, productGrid } from "@/components/ui";
+import ShareButton from "@/components/ShareButton";
+import MessageSellerButton from "@/components/MessageSellerButton";
+
+export const dynamic = "force-dynamic";
+
+async function load(slug: string) {
+  const db = await readDB();
+  const store = db.stores.find((s) => s.slug === slug);
+  if (!store) return null;
+  const products = db.products.filter((p) => p.storeId === store.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((p) => { const rev = db.reviews.filter((r) => r.productId === p.id);
+      return { ...p, storeName: store.name, storeSlug: store.slug, storeLogoUrl: store.logoUrl || "", storeVerified: store.verified,
+        reviewCount: rev.length, rating: rev.length ? Math.round((rev.reduce((a, r) => a + r.rating, 0) / rev.length) * 10) / 10 : null }; });
+  const reviews = db.reviews.filter((r) => r.storeId === store.id);
+  const campus = db.campuses.find((c) => c.id === store.campusId);
+  return { store, products, reviews, campus };
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const data = await load((await params).slug);
+  if (!data) return { title: "Store not found" };
+  return { title: data.store.name, description: data.store.description || `${data.store.name} on VibeMarket — Lagos campus marketplace.` };
+}
+
+export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
+  const data = await load((await params).slug);
+  if (!data) notFound();
+  const { store, products, reviews, campus } = data;
+  return <div className="mx-auto max-w-site px-4 py-6">
+    <div className="overflow-hidden rounded-lg bg-white shadow-card border border-line">
+      <div className="h-32 sm:h-44 bg-brand-50">
+        {store.coverUrl && <img src={store.coverUrl} alt="" className="h-full w-full object-cover" />}
+      </div>
+      <div className="p-5 sm:p-7 pt-0">
+        <div className="-mt-10 mb-3 flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-brand-100 text-3xl font-bold text-brand-700">
+          {store.logoUrl ? <img src={store.logoUrl} alt={store.name} className="h-full w-full object-cover" /> : store.name.slice(0, 1).toUpperCase()}
+        </div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="flex items-center gap-2 text-2xl sm:text-3xl font-bold">{store.name}{store.verified && <VerifiedBadge />}</h1>
+            <p className="text-muted mt-1">{store.category} · {campus?.shortName} — {campus?.city}
+              {!store.isAvailable && <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[12px] font-semibold">Currently unavailable</span>}</p>
+          </div>
+          <ShareButton title={store.name} text={`Check out ${store.name} on VibeMarket`} />
+        </div>
+        {store.description && <p className="mt-3 max-w-3xl text-gray-700 whitespace-pre-line">{store.description}</p>}
+        <div className="mt-4 flex flex-wrap gap-2 text-sm">
+          <MessageSellerButton storeId={store.id} />
+          {store.publicPhone && <a href={`tel:${store.publicPhone}`} className="rounded-md border border-brand-200 px-4 py-2 font-semibold text-brand-700">Call {store.publicPhone}</a>}
+          {store.publicEmail && <a href={`mailto:${store.publicEmail}`} className="rounded-md border border-brand-200 px-4 py-2 font-semibold text-brand-700">{store.publicEmail}</a>}
+          <span className="ml-auto"><ReportButton targetType="store" targetId={store.id} /></span>
+        </div>
+      </div>
+    </div>
+
+    <h2 className="mt-8 mb-4 text-xl font-bold">Products from {store.name}</h2>
+    {products.length ? <div className={productGrid}>{products.map((p) => <ProductCard key={p.id} p={p} />)}</div>
+      : <EmptyState title="No products listed yet" text="This seller has not published any products yet. Check back soon." />}
+
+    {reviews.length > 0 && <>
+      <h2 className="mt-10 mb-4 text-xl font-bold">Buyer reviews</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {reviews.map((r) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
+          <div className="text-amber-500">{"★".repeat(r.rating)}<span className="text-gray-300">{"★".repeat(5 - r.rating)}</span></div>
+          {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
+          <p className="mt-1 text-[12px] text-muted">{new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
+        </div>)}
+      </div>
+    </>}
+    <p className="mt-8 text-sm text-muted">Selling on campus too? <Link href="/register?role=seller" className="font-semibold text-brand-700 hover:underline">Open your own storefront</Link></p>
+  </div>;
+}

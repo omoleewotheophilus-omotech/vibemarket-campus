@@ -1,0 +1,807 @@
+import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
+import { mutate, readDB } from "@/lib/db";
+import { createSession, currentUser, destroySession, hashPassword, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
+import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+const now = () => new Date().toISOString();
+const err = (msg: string, status = 400) => NextResponse.json({ error: msg }, { status });
+const ok = (data: unknown, status = 200) => NextResponse.json(data, { status });
+
+const MAX_IMAGE_CHARS = 600_000; // ~450KB binary per image after client compression
+function validImages(images: unknown, max = 6): string[] | null {
+  if (images === undefined) return [];
+  if (!Array.isArray(images) || images.length > max) return null;
+  for (const i of images) {
+    if (typeof i !== "string" || i.length > MAX_IMAGE_CHARS) return null;
+    if (i && !i.startsWith("data:image/")) return null;
+  }
+  return images.filter(Boolean);
+}
+const str = (v: unknown, max = 2000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+function notify(db: DB, userId: string, title: string, message: string, link?: string) {
+  db.notifications.push({ id: newId(), userId, title, message, link, isRead: false, createdAt: now() });
+}
+const publicStore = (s: Store) => ({ ...s });
+function enrichProduct(db: DB, p: Product) {
+  const store = db.stores.find((s) => s.id === p.storeId);
+  const reviews = db.reviews.filter((r) => r.productId === p.id);
+  return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
+    storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
+    reviewCount: reviews.length,
+    rating: reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null,
+    saves: db.savedProducts.filter((x) => x.productId === p.id).length };
+}
+
+async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  const parts = (await ctx.params).path;
+  const route = parts.join("/");
+  const method = req.method;
+  const body = method === "GET" ? {} : await req.json().catch(() => ({}));
+  const user = await currentUser();
+  const url = new URL(req.url);
+  const q = url.searchParams;
+
+  try {
+    // ---------- public / bootstrap ----------
+    if (route === "bootstrap" && method === "GET") {
+      const db = await readDB();
+      return ok({ user: user ? publicUser(user) : null, campuses: db.campuses, categories: CATEGORIES,
+        unread: user ? db.notifications.filter((n) => n.userId === user.id && !n.isRead).length : 0,
+        hasStore: user ? db.stores.some((s) => s.ownerId === user.id) : false,
+        unreadMessages: user ? db.messages.filter((m) => !m.isRead && m.senderId !== user.id &&
+          db.conversations.some((c) => c.id === m.conversationId && (c.buyerId === user.id || c.sellerId === user.id))).length : 0 });
+    }
+    if (route === "home" && method === "GET") {
+      const db = await readDB();
+      const avail = db.products.filter((p) => p.isAvailable);
+      const byNew = [...avail].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const popular = [...avail].sort((a, b) =>
+        (b.views + db.savedProducts.filter((s) => s.productId === b.id).length * 3) -
+        (a.views + db.savedProducts.filter((s) => s.productId === a.id).length * 3));
+      const stores = [...db.stores].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return ok({ recent: byNew.slice(0, 12).map((p) => enrichProduct(db, p)),
+        popular: popular.slice(0, 12).map((p) => enrichProduct(db, p)),
+        stores: stores.slice(0, 12).map((s) => ({ ...publicStore(s),
+          productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length })),
+        categoryCounts: CATEGORIES.map((c) => ({ name: c, count: avail.filter((p) => p.category === c).length })),
+        campuses: db.campuses });
+    }
+    if (route === "products" && method === "GET") {
+      const db = await readDB();
+      let list = db.products.slice();
+      const search = (q.get("search") || "").toLowerCase();
+      if (search) list = list.filter((p) => {
+        const store = db.stores.find((s) => s.id === p.storeId);
+        return p.name.toLowerCase().includes(search) || p.description.toLowerCase().includes(search) ||
+          (store?.name.toLowerCase().includes(search) ?? false);
+      });
+      if (q.get("category")) list = list.filter((p) => p.category === q.get("category"));
+      if (q.get("campus")) list = list.filter((p) => p.campusId === q.get("campus"));
+      if (q.get("storeId")) list = list.filter((p) => p.storeId === q.get("storeId"));
+      if (q.get("available") === "1") list = list.filter((p) => p.isAvailable);
+      const min = Number(q.get("min")), max = Number(q.get("max"));
+      if (q.get("min") && !Number.isNaN(min)) list = list.filter((p) => p.price >= min);
+      if (q.get("max") && !Number.isNaN(max)) list = list.filter((p) => p.price <= max);
+      const sort = q.get("sort") || "newest";
+      if (sort === "price-asc") list.sort((a, b) => a.price - b.price);
+      else if (sort === "price-desc") list.sort((a, b) => b.price - a.price);
+      else if (sort === "popular") list.sort((a, b) => b.views - a.views);
+      else list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return ok({ products: list.slice(0, 200).map((p) => enrichProduct(db, p)) });
+    }
+    if (parts[0] === "products" && parts.length === 2 && method === "GET") {
+      const db = await readDB();
+      const p = db.products.find((x) => x.id === parts[1]);
+      if (!p) return err("Product not found", 404);
+      const store = db.stores.find((s) => s.id === p.storeId);
+      const related = db.products.filter((x) => x.id !== p.id && x.category === p.category && x.isAvailable)
+        .slice(0, 8).map((x) => enrichProduct(db, x));
+      return ok({ product: enrichProduct(db, p), store: store ? publicStore(store) : null, related,
+        reviews: db.reviews.filter((r) => r.productId === p.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        savedByMe: user ? db.savedProducts.some((s) => s.userId === user.id && s.productId === p.id) : false });
+    }
+    if (parts[0] === "products" && parts[2] === "view" && method === "POST") {
+      await mutate((db) => {
+        const p = db.products.find((x) => x.id === parts[1]);
+        if (p && p.sellerId !== user?.id) { p.views += 1; db.productViews.push({ id: newId(), productId: p.id, userId: user?.id, createdAt: now() }); }
+      });
+      return ok({ ok: true });
+    }
+    if (route === "stores" && method === "GET") {
+      const db = await readDB();
+      let list = db.stores.slice();
+      const search = (q.get("search") || "").toLowerCase();
+      if (search) list = list.filter((s) => s.name.toLowerCase().includes(search) || s.description.toLowerCase().includes(search));
+      if (q.get("campus")) list = list.filter((s) => s.campusId === q.get("campus"));
+      if (q.get("category")) list = list.filter((s) => s.category === q.get("category"));
+      return ok({ stores: list.map((s) => ({ ...publicStore(s),
+        productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length })) });
+    }
+    if (parts[0] === "stores" && parts.length === 2 && method === "GET") {
+      const db = await readDB();
+      const store = db.stores.find((s) => s.slug === parts[1]);
+      if (!store) return err("Store not found", 404);
+      return ok({ store: publicStore(store),
+        products: db.products.filter((p) => p.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((p) => enrichProduct(db, p)),
+        reviews: db.reviews.filter((r) => r.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+    }
+
+    // ---------- auth ----------
+    if (route === "auth/register" && method === "POST") {
+      const name = str(body.name, 120), email = str(body.email, 200).toLowerCase();
+      const password = typeof body.password === "string" ? body.password : "";
+      const role = body.role === "seller" ? "seller" : "buyer";
+      if (!name || !emailOk(email) || password.length < 8) return err("Enter your name, a valid email and a password of at least 8 characters.");
+      const created = await mutate((db) => {
+        if (db.users.some((u) => u.email === email)) return null;
+        const u = { id: newId(), name, email, passwordHash: hashPassword(password), role,
+          phone: str(body.phone, 40), campusId: db.campuses.some((c) => c.id === body.campusId) ? body.campusId : "lasustech", createdAt: now() } as DB["users"][number];
+        db.users.push(u); return u;
+      });
+      if (!created) return err("An account with this email already exists. Try logging in.", 409);
+      await createSession(created.id);
+      return ok({ user: publicUser(created) }, 201);
+    }
+    if (route === "auth/login" && method === "POST") {
+      const db = await readDB();
+      const u = db.users.find((x) => x.email === str(body.email, 200).toLowerCase());
+      if (!u || !verifyPassword(String(body.password || ""), u.passwordHash)) return err("Invalid email or password.", 401);
+      if (u.isSuspended) return err("This account has been suspended. Contact VibeMarket support.", 403);
+      await createSession(u.id);
+      return ok({ user: publicUser(u) });
+    }
+    if (route === "auth/logout" && method === "POST") { await destroySession(); return ok({ ok: true }); }
+    if (route === "auth/forgot" && method === "POST") {
+      const email = str(body.email, 200).toLowerCase();
+      const token = crypto.randomBytes(32).toString("base64url");
+      const found = await mutate((db) => {
+        const u = db.users.find((x) => x.email === email);
+        if (!u) return false;
+        u.resetTokenHash = sha256(token); u.resetTokenExpiry = new Date(Date.now() + 3600_000).toISOString();
+        return true;
+      });
+      if (found && process.env.SMTP_HOST) {
+        try {
+          const nodemailer = (await import("nodemailer")).default;
+          const transport = nodemailer.createTransport({ host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT || 587), secure: Number(process.env.SMTP_PORT) === 465,
+            auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined });
+          const origin = process.env.APP_URL || url.origin;
+          await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: email,
+            subject: "Reset your VibeMarket password",
+            text: `Reset your password within 1 hour: ${origin}/reset-password?token=${token}` });
+        } catch { /* never leak details */ }
+      }
+      // Always the same response; token is only ever sent by email (SMTP env required).
+      return ok({ ok: true, message: "If an account exists for that email, a reset link has been sent." });
+    }
+    if (route === "auth/reset" && method === "POST") {
+      const token = String(body.token || ""), password = String(body.password || "");
+      if (!token || password.length < 8) return err("Invalid reset link or password too short.");
+      const done = await mutate((db) => {
+        const u = db.users.find((x) => x.resetTokenHash === sha256(token) &&
+          x.resetTokenExpiry && x.resetTokenExpiry > now());
+        if (!u) return false;
+        u.passwordHash = hashPassword(password); u.resetTokenHash = undefined; u.resetTokenExpiry = undefined;
+        return true;
+      });
+      if (!done) return err("This reset link is invalid or has expired.", 400);
+      return ok({ ok: true });
+    }
+
+    // ---------- everything below requires login ----------
+    if (!user) return err("Please log in first.", 401);
+    if (user.isSuspended && route !== "auth/logout") return err("This account has been suspended.", 403);
+
+    if (route === "me" && method === "GET") return ok({ user: publicUser(user) });
+    if (route === "me" && method === "PATCH") {
+      const avatar = body.avatarUrl === undefined ? undefined : validImages([body.avatarUrl], 1);
+      if (body.avatarUrl && (!avatar || !avatar.length)) return err("Profile picture is too large. Try a smaller image.");
+      const updated = await mutate((db) => {
+        const u = db.users.find((x) => x.id === user.id)!;
+        if (body.name !== undefined) u.name = str(body.name, 120) || u.name;
+        if (body.phone !== undefined) u.phone = str(body.phone, 40);
+        if (avatar?.length) u.avatarUrl = avatar[0];
+        if (body.campusId && db.campuses.some((c) => c.id === body.campusId)) u.campusId = body.campusId;
+        return u;
+      });
+      return ok({ user: publicUser(updated) });
+    }
+    if (route === "me/become-seller" && method === "POST") {
+      const updated = await mutate((db) => { const u = db.users.find((x) => x.id === user.id)!; u.role = "seller"; return u; });
+      return ok({ user: publicUser(updated) });
+    }
+    if (route === "me/password" && method === "POST") {
+      if (!verifyPassword(String(body.current || ""), user.passwordHash)) return err("Current password is incorrect.", 401);
+      if (String(body.next || "").length < 8) return err("New password must be at least 8 characters.");
+      await mutate((db) => { db.users.find((x) => x.id === user.id)!.passwordHash = hashPassword(String(body.next)); });
+      return ok({ ok: true });
+    }
+    if (route === "me/saved" && method === "GET") {
+      const db = await readDB();
+      const ids = db.savedProducts.filter((s) => s.userId === user.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((s) => s.productId);
+      return ok({ products: ids.map((id) => db.products.find((p) => p.id === id)).filter(Boolean).map((p) => enrichProduct(db, p as Product)) });
+    }
+    if (route === "me/recently-viewed" && method === "GET") {
+      const db = await readDB();
+      const seen: string[] = [];
+      for (const v of db.productViews.filter((x) => x.userId === user.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+        if (!seen.includes(v.productId)) seen.push(v.productId);
+      return ok({ products: seen.slice(0, 24).map((id) => db.products.find((p) => p.id === id)).filter(Boolean).map((p) => enrichProduct(db, p as Product)) });
+    }
+    if (parts[0] === "products" && parts[2] === "save" && method === "POST") {
+      const saved = await mutate((db) => {
+        const i = db.savedProducts.findIndex((s) => s.userId === user.id && s.productId === parts[1]);
+        if (i >= 0) { db.savedProducts.splice(i, 1); return false; }
+        if (!db.products.some((p) => p.id === parts[1])) return null;
+        db.savedProducts.push({ id: newId(), userId: user.id, productId: parts[1], createdAt: now() });
+        return true;
+      });
+      if (saved === null) return err("Product not found", 404);
+      return ok({ saved });
+    }
+
+    // ---------- store (seller) ----------
+    if (route === "me/store" && method === "GET") {
+      const db = await readDB();
+      return ok({ store: db.stores.find((s) => s.ownerId === user.id) || null });
+    }
+    if (route === "stores" && method === "POST") {
+      if (user.role !== "seller") return err("Activate seller mode first.", 403);
+      const name = str(body.name, 120);
+      if (!name) return err("Store name is required.");
+      const logo = validImages(body.logoUrl ? [body.logoUrl] : [], 1);
+      const cover = validImages(body.coverUrl ? [body.coverUrl] : [], 1);
+      if (logo === null || cover === null) return err("Logo/cover image is too large.");
+      const result = await mutate((db) => {
+        if (db.stores.some((s) => s.ownerId === user.id)) return { error: "You already have a store." };
+        let slug = slugify(name), n = 2;
+        while (db.stores.some((s) => s.slug === slug)) slug = `${slugify(name)}-${n++}`;
+        const store: Store = { id: newId(), ownerId: user.id, name, slug,
+          description: str(body.description, 2000), category: str(body.category, 80) || "Other",
+          campusId: db.campuses.some((c) => c.id === body.campusId) ? body.campusId : "lasustech",
+          logoUrl: logo[0], coverUrl: cover[0], publicPhone: str(body.publicPhone, 40),
+          publicWhatsapp: str(body.publicWhatsapp, 40), publicEmail: str(body.publicEmail, 200),
+          isAvailable: body.isAvailable !== false, verified: false, createdAt: now(), updatedAt: now() };
+        db.stores.push(store); return { store };
+      });
+      if ("error" in result) return err(result.error as string, 409);
+      return ok(result, 201);
+    }
+    if (route === "me/store" && method === "PATCH") {
+      const logo = body.logoUrl === undefined ? undefined : validImages([body.logoUrl], 1);
+      const cover = body.coverUrl === undefined ? undefined : validImages([body.coverUrl], 1);
+      if ((body.logoUrl && !logo?.length) || (body.coverUrl && !cover?.length)) return err("Image is too large.");
+      const store = await mutate((db) => {
+        const s = db.stores.find((x) => x.ownerId === user.id);
+        if (!s) return null;
+        if (body.name !== undefined) s.name = str(body.name, 120) || s.name;
+        if (body.description !== undefined) s.description = str(body.description, 2000);
+        if (body.category !== undefined) s.category = str(body.category, 80);
+        if (body.publicPhone !== undefined) s.publicPhone = str(body.publicPhone, 40);
+        if (body.publicWhatsapp !== undefined) s.publicWhatsapp = str(body.publicWhatsapp, 40);
+        if (body.publicEmail !== undefined) s.publicEmail = str(body.publicEmail, 200);
+        if (body.isAvailable !== undefined) s.isAvailable = !!body.isAvailable;
+        if (logo?.length) s.logoUrl = logo[0];
+        if (cover?.length) s.coverUrl = cover[0];
+        s.updatedAt = now(); return s; // note: verified can never be set via API
+      });
+      if (!store) return err("No store found.", 404);
+      return ok({ store });
+    }
+
+    // ---------- products (seller CRUD) ----------
+    const productInput = () => {
+      const images = validImages(body.images);
+      const price = Number(body.price);
+      if (!str(body.name, 160)) return { error: "Product name is required." };
+      if (!Number.isFinite(price) || price <= 0) return { error: "Enter a valid price in ₦." };
+      if (!CATEGORIES.includes(body.category)) return { error: "Choose a category." };
+      if (images === null) return { error: "Images are too large or too many (max 6, compressed)." };
+      const stock = body.stock === null || body.stock === "" || body.stock === undefined ? null : Number(body.stock);
+      if (stock !== null && (!Number.isInteger(stock) || stock < 0)) return { error: "Stock must be a whole number." };
+      return { images, price, stock };
+    };
+    if (route === "products" && method === "POST") {
+      if (user.role !== "seller") return err("Only sellers can list products.", 403);
+      const input = productInput();
+      if ("error" in input) return err(input.error as string);
+      const result = await mutate((db) => {
+        const store = db.stores.find((s) => s.ownerId === user.id);
+        if (!store) return { error: "Create your storefront first." };
+        const p: Product = { id: newId(), storeId: store.id, sellerId: user.id,
+          name: str(body.name, 160), description: str(body.description, 5000), price: input.price!,
+          category: body.category, subcategory: str(body.subcategory, 80), images: input.images!,
+          stock: input.stock!, condition: str(body.condition, 60),
+          isAvailable: body.isAvailable !== false, campusId: store.campusId, views: 0,
+          createdAt: now(), updatedAt: now() }; // published immediately, no approval step
+        db.products.push(p); return { product: enrichProduct(db, p) };
+      });
+      if ("error" in result) return err(result.error as string, 409);
+      return ok(result, 201);
+    }
+    if (parts[0] === "products" && parts.length === 2 && (method === "PATCH" || method === "DELETE")) {
+      if (method === "PATCH") {
+        const input = productInput();
+        if ("error" in input) return err(input.error as string);
+        const result = await mutate((db) => {
+          const p = db.products.find((x) => x.id === parts[1]);
+          if (!p) return { error: "Product not found", status: 404 };
+          if (p.sellerId !== user.id) return { error: "You can only edit your own products.", status: 403 };
+          Object.assign(p, { name: str(body.name, 160), description: str(body.description, 5000),
+            price: input.price, category: body.category, subcategory: str(body.subcategory, 80),
+            images: input.images, stock: input.stock, condition: str(body.condition, 60),
+            isAvailable: body.isAvailable !== false, updatedAt: now() });
+          return { product: enrichProduct(db, p) };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+      const result = await mutate((db) => {
+        const i = db.products.findIndex((x) => x.id === parts[1]);
+        if (i < 0) return { error: "Product not found", status: 404 };
+        if (db.products[i].sellerId !== user.id) return { error: "You can only delete your own products.", status: 403 };
+        db.products.splice(i, 1);
+        db.savedProducts = db.savedProducts.filter((s) => s.productId !== parts[1]);
+        return { ok: true };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result);
+    }
+    if (route === "seller/products" && method === "GET") {
+      const db = await readDB();
+      return ok({ products: db.products.filter((p) => p.sellerId === user.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((p) => enrichProduct(db, p)) });
+    }
+    if (route === "seller/dashboard" && method === "GET") {
+      const db = await readDB();
+      const products = db.products.filter((p) => p.sellerId === user.id);
+      const orders = db.orders.filter((o) => o.sellerId === user.id);
+      return ok({ store: db.stores.find((s) => s.ownerId === user.id) || null, stats: {
+        totalProducts: products.length, availableProducts: products.filter((p) => p.isAvailable).length,
+        totalOrders: orders.length, pendingOrders: orders.filter((o) => o.status === "pending_acceptance").length,
+        completedOrders: orders.filter((o) => o.status === "completed").length,
+        productViews: products.reduce((a, p) => a + p.views, 0) } });
+    }
+
+    // ---------- orders ----------
+    if (route === "orders" && method === "POST") {
+      const quantity = Number(body.quantity);
+      const idempotencyKey = str(body.idempotencyKey, 100);
+      if (!idempotencyKey) return err("Missing idempotency key.");
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) return err("Enter a valid quantity.");
+      if (!str(body.buyerName, 120) || !str(body.buyerPhone, 40)) return err("Your name and phone number are required.");
+      if (!["delivery", "collection"].includes(body.fulfilment)) return err("Choose delivery or campus collection.");
+      const result = await mutate((db) => {
+        const existing = db.orders.find((o) => o.buyerId === user.id && o.idempotencyKey === idempotencyKey);
+        if (existing) return { order: existing, duplicate: true };
+        const p = db.products.find((x) => x.id === body.productId);
+        if (!p) return { error: "Product not found", status: 404 };
+        if (!p.isAvailable) return { error: "This product is currently unavailable.", status: 409 };
+        if (p.stock !== null && quantity > p.stock) return { error: `Only ${p.stock} in stock.`, status: 409 };
+        if (p.sellerId === user.id) return { error: "You cannot order your own product.", status: 400 };
+        const order: Order = { id: newId(),
+          reference: "VM-" + crypto.randomBytes(4).toString("hex").toUpperCase(),
+          productId: p.id, storeId: p.storeId, buyerId: user.id, sellerId: p.sellerId,
+          productName: p.name, productImage: p.images[0], unitPrice: p.price, quantity,
+          total: p.price * quantity, // always calculated server-side from current price
+          buyerName: str(body.buyerName, 120), buyerPhone: str(body.buyerPhone, 40),
+          fulfilment: body.fulfilment, address: str(body.address, 500), message: str(body.message, 1000),
+          status: "pending_acceptance", idempotencyKey,
+          statusHistory: [{ status: "pending_acceptance", at: now(), by: user.id }],
+          createdAt: now(), updatedAt: now() };
+        db.orders.push(order);
+        notify(db, p.sellerId, "New order received", `${order.buyerName} ordered ${quantity} × ${p.name} (${order.reference}).`, `/orders/${order.id}`);
+        notify(db, user.id, "Order submitted", `Your order ${order.reference} for ${p.name} was sent to the seller.`, `/orders/${order.id}`);
+        return { order };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result, result.duplicate ? 200 : 201);
+    }
+    if (route === "orders" && method === "GET") {
+      const db = await readDB();
+      const asSeller = q.get("as") === "seller";
+      const list = db.orders.filter((o) => asSeller ? o.sellerId === user.id : o.buyerId === user.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return ok({ orders: list.map((o) => ({ ...o, paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined, storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
+    }
+    if (parts[0] === "orders" && parts.length === 2 && method === "GET") {
+      const db = await readDB();
+      const o = db.orders.find((x) => x.id === parts[1]);
+      if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return err("Order not found", 404);
+      return ok({ order: { ...o, storeName: db.stores.find((s) => s.id === o.storeId)?.name || "",
+        storeSlug: db.stores.find((s) => s.id === o.storeId)?.slug || "" },
+        isBuyer: o.buyerId === user.id, isSeller: o.sellerId === user.id,
+        hasReview: db.reviews.some((r) => r.orderId === o.id) });
+    }
+    if (parts[0] === "orders" && parts.length === 2 && method === "PATCH") {
+      const result = await mutate((db) => {
+        const o = db.orders.find((x) => x.id === parts[1]);
+        if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return { error: "Order not found", status: 404 };
+        const isSeller = o.sellerId === user.id;
+        // Payment instructions only (no status change): seller, after acceptance.
+        if (body.paymentInstructions !== undefined && !body.status) {
+          if (!isSeller) return { error: "Only the seller can add payment instructions.", status: 403 };
+          if (!["accepted", "awaiting_payment"].includes(o.status))
+            return { error: "Accept the order before adding payment instructions.", status: 409 };
+          o.paymentInstructions = str(body.paymentInstructions, 2000); o.updatedAt = now();
+          notify(db, o.buyerId, "Payment instructions added", `The seller added payment instructions for order ${o.reference}.`, `/orders/${o.id}`);
+          return { order: o };
+        }
+        const next = body.status as OrderStatus;
+        const rule = ORDER_TRANSITIONS[next];
+        if (!rule) return { error: "Invalid status.", status: 400 };
+        if (rule.actor === "seller" && !isSeller) return { error: "Only the seller can do this.", status: 403 };
+        if (rule.actor === "buyer" && o.buyerId !== user.id) return { error: "Only the buyer can do this.", status: 403 };
+        if (!rule.from.includes(o.status)) return { error: `Cannot move from ${o.status} to ${next}.`, status: 409 };
+        if (next === "rejected") o.rejectionReason = str(body.rejectionReason, 500);
+        if (next === "awaiting_payment" && o.status === "payment_proof_submitted") {
+          o.proofRejectionNote = str(body.proofRejectionNote, 500) || "Seller could not confirm this payment yet. Please check and re-upload your screenshot.";
+          o.paymentProof = undefined;
+        }
+        if (body.paymentInstructions !== undefined && isSeller)
+          o.paymentInstructions = str(body.paymentInstructions, 2000);
+        o.status = next; o.updatedAt = now();
+        o.statusHistory.push({ status: next, at: now(), by: user.id });
+        const other = isSeller ? o.buyerId : o.sellerId;
+        const titles: Partial<Record<OrderStatus, string>> = {
+          accepted: "Order accepted", rejected: "Order rejected", awaiting_payment: "Awaiting payment",
+          payment_confirmed: "Payment confirmed by seller", ready_for_collection: "Ready for collection",
+          dispatched: "Order dispatched", completed: "Order completed", cancelled: "Order cancelled",
+          disputed: "Problem reported on order" };
+        notify(db, other, titles[next] || "Order updated", `Order ${o.reference} (${o.productName}) is now: ${next.replaceAll("_", " ")}.`, `/orders/${o.id}`);
+        return { order: o };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result);
+    }
+    if (parts[0] === "orders" && parts[2] === "review" && method === "POST") {
+      const rating = Number(body.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) return err("Rating must be 1–5 stars.");
+      const result = await mutate((db) => {
+        const o = db.orders.find((x) => x.id === parts[1]);
+        if (!o || o.buyerId !== user.id) return { error: "Order not found", status: 404 };
+        if (o.status !== "completed") return { error: "You can review after the order is completed.", status: 409 };
+        if (db.reviews.some((r) => r.orderId === o.id)) return { error: "You already reviewed this order.", status: 409 };
+        const review = { id: newId(), orderId: o.id, productId: o.productId, storeId: o.storeId,
+          buyerId: user.id, rating, text: str(body.text, 1000), createdAt: now() };
+        db.reviews.push(review); return { review };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result, 201);
+    }
+
+    // ---------- payment proof (private to buyer + order seller) ----------
+    if (parts[0] === "orders" && parts[2] === "payment-proof" && method === "POST") {
+      const img = validImages([body.imageDataUrl], 1);
+      if (!img?.length) return err("Upload a payment screenshot image (compressed, max ~450KB).");
+      const result = await mutate((db) => {
+        const o = db.orders.find((x) => x.id === parts[1]);
+        if (!o || o.buyerId !== user.id) return { error: "Order not found", status: 404 };
+        if (!["accepted", "awaiting_payment"].includes(o.status))
+          return { error: "You can upload payment proof after the seller accepts your order.", status: 409 };
+        o.paymentProof = { dataUrl: img[0], uploadedAt: now() };
+        o.proofRejectionNote = undefined;
+        o.status = "payment_proof_submitted"; o.updatedAt = now();
+        o.statusHistory.push({ status: "payment_proof_submitted", at: now(), by: user.id });
+        notify(db, o.sellerId, "Payment screenshot uploaded",
+          `Buyer uploaded payment proof for order ${o.reference}. Check your bank account, then confirm.`, `/orders/${o.id}`);
+        return { order: { ...o, paymentProof: { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } } };
+        // NOTE: uploading proof NEVER auto-confirms payment. Only the seller confirms.
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result);
+    }
+
+    // ---------- in-app messaging (buyer initiates; seller only replies) ----------
+    if (route === "conversations" && method === "POST") {
+      // Seller cannot initiate: creator must not be the store owner, and a seller
+      // account may only start a chat as a buyer of someone else's product/store.
+      const result = await mutate((db) => {
+        let store = body.storeId ? db.stores.find((s) => s.id === body.storeId) : undefined;
+        const product = body.productId ? db.products.find((x) => x.id === body.productId) : undefined;
+        if (product) store = db.stores.find((s) => s.id === product.storeId);
+        const order = body.orderId ? db.orders.find((x) => x.id === body.orderId) : undefined;
+        if (order) {
+          if (order.buyerId !== user.id) return { error: "Only the buyer can start a conversation about this order. Sellers can reply once the buyer messages.", status: 403 };
+          store = db.stores.find((s) => s.id === order.storeId);
+        }
+        if (!store) return { error: "Store not found", status: 404 };
+        if (store.ownerId === user.id)
+          return { error: "Sellers cannot start a conversation. You can reply when a buyer messages you.", status: 403 };
+        let conv = db.conversations.find((c) => c.buyerId === user.id && c.storeId === store!.id &&
+          (body.orderId ? c.orderId === body.orderId : !c.orderId) &&
+          (body.productId ? c.productId === body.productId : true));
+        if (!conv) {
+          conv = { id: newId(), buyerId: user.id, sellerId: store.ownerId, storeId: store.id,
+            productId: product?.id, orderId: order?.id, createdAt: now(), lastMessageAt: now() };
+          db.conversations.push(conv);
+        }
+        if (str(body.text, 2000)) {
+          db.messages.push({ id: newId(), conversationId: conv.id, senderId: user.id,
+            text: str(body.text, 2000), isRead: false, createdAt: now() });
+          conv.lastMessageAt = now();
+          notify(db, store.ownerId, "New message", `${user.name} messaged ${store.name}.`, `/messages/${conv.id}`);
+        }
+        return { conversation: conv };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result, 201);
+    }
+    if (route === "conversations" && method === "GET") {
+      const db = await readDB();
+      const list = db.conversations.filter((c) => c.buyerId === user.id || c.sellerId === user.id)
+        .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+      return ok({ conversations: list.map((c) => {
+        const msgs = db.messages.filter((m) => m.conversationId === c.id);
+        const other = db.users.find((u) => u.id === (c.buyerId === user.id ? c.sellerId : c.buyerId));
+        return { ...c, storeName: db.stores.find((s) => s.id === c.storeId)?.name || "",
+          productName: c.productId ? db.products.find((p) => p.id === c.productId)?.name : undefined,
+          otherName: other?.name || "User", isBuyer: c.buyerId === user.id,
+          lastMessage: msgs[msgs.length - 1]?.text || "",
+          unread: msgs.filter((m) => !m.isRead && m.senderId !== user.id).length };
+      }) });
+    }
+    if (parts[0] === "conversations" && parts.length === 2 && method === "GET") {
+      const db = await readDB();
+      const c = db.conversations.find((x) => x.id === parts[1]);
+      if (!c || (c.buyerId !== user.id && c.sellerId !== user.id)) return err("Conversation not found", 404);
+      return ok({ conversation: { ...c, storeName: db.stores.find((s) => s.id === c.storeId)?.name || "",
+          productName: c.productId ? db.products.find((p) => p.id === c.productId)?.name : undefined,
+          otherName: db.users.find((u) => u.id === (c.buyerId === user.id ? c.sellerId : c.buyerId))?.name || "User",
+          isBuyer: c.buyerId === user.id },
+        messages: db.messages.filter((m) => m.conversationId === c.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) });
+    }
+    if (parts[0] === "conversations" && parts[2] === "messages" && method === "POST") {
+      const text = str(body.text, 2000);
+      const img = body.imageDataUrl ? validImages([body.imageDataUrl], 1) : [];
+      if (!text && !img?.length) return err("Write a message first.");
+      if (img === null) return err("Image is too large.");
+      const result = await mutate((db) => {
+        const c = db.conversations.find((x) => x.id === parts[1]);
+        if (!c || (c.buyerId !== user.id && c.sellerId !== user.id)) return { error: "Conversation not found", status: 404 };
+        const msg = { id: newId(), conversationId: c.id, senderId: user.id, text,
+          imageDataUrl: img?.[0], isRead: false, createdAt: now() };
+        db.messages.push(msg); c.lastMessageAt = now();
+        const other = c.buyerId === user.id ? c.sellerId : c.buyerId;
+        notify(db, other, "New message", `${user.name}: ${text.slice(0, 80) || "sent an image"}`, `/messages/${c.id}`);
+        return { message: msg };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result, 201);
+    }
+    if (parts[0] === "conversations" && parts[2] === "read" && method === "POST") {
+      await mutate((db) => { for (const m of db.messages)
+        if (m.conversationId === parts[1] && m.senderId !== user.id) m.isRead = true; });
+      return ok({ ok: true });
+    }
+
+
+    // ---------- admin (full_admin / sub_admin, server-enforced) ----------
+    if (parts[0] === "admin") {
+      const audit = (db: DB, action: string, targetType: string, targetId: string, reason?: string) =>
+        db.auditLog.push({ id: newId(), actorId: user.id, actorName: user.name,
+          actorRole: user.adminRole || "user", action, targetType, targetId, reason, createdAt: now() });
+
+      if (route === "admin/claim" && method === "POST") {
+        if (user.email !== FULL_ADMIN_EMAIL) return err("This claim is only for the designated admin email.", 403);
+        const expected = process.env.ADMIN_CLAIM_CODE_HASH || "";
+        if (!expected) return err("Admin claim is not configured.", 503);
+        const result = await mutate((db) => {
+          if (db.settings.adminClaimUsed) return { error: "Admin access has already been claimed. The claim code is disabled.", status: 409 };
+          const given = sha256(str(body.code, 200));
+          if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected)))
+            return { error: "Incorrect claim code.", status: 403 };
+          const u = db.users.find((x) => x.id === user.id)!;
+          u.adminRole = "full_admin";
+          db.settings.adminClaimUsed = true; // one-time: code can never be reused
+          audit(db, "admin.claim", "user", u.id, "Full admin claimed via one-time code");
+          return { ok: true, adminRole: "full_admin" };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+
+      if (!user.adminRole) return err("Admin access required.", 403);
+      const isFull = user.adminRole === "full_admin";
+      const fullOnly = () => isFull ? null : err("Only the full admin can do this.", 403);
+
+      if (route === "admin/stats" && method === "GET") {
+        const db = await readDB();
+        const byStatus: Record<string, number> = {};
+        for (const o of db.orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+        return ok({ stats: { users: db.users.length, sellers: db.users.filter((u) => u.role === "seller").length,
+          stores: db.stores.length, products: db.products.length, orders: db.orders.length, ordersByStatus: byStatus,
+          openReports: db.reports.filter((r) => r.status === "open").length,
+          pendingVerification: db.verificationSubmissions.filter((v) => v.status === "pending").length,
+          conversations: db.conversations.length }, adminRole: user.adminRole });
+      }
+      if (route === "admin/reports" && method === "GET") {
+        const db = await readDB();
+        return ok({ reports: db.reports.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => ({
+          ...r, reporterName: db.users.find((u) => u.id === r.reporterId)?.name || "",
+          targetName: r.targetType === "product" ? db.products.find((x) => x.id === r.targetId)?.name
+            : r.targetType === "store" ? db.stores.find((x) => x.id === r.targetId)?.name
+            : db.orders.find((x) => x.id === r.targetId)?.reference })) });
+      }
+      if (parts[1] === "reports" && parts.length === 3 && method === "PATCH") {
+        const result = await mutate((db) => {
+          const r = db.reports.find((x) => x.id === parts[2]);
+          if (!r) return { error: "Report not found", status: 404 };
+          r.status = "reviewed";
+          if (body.action === "remove_listing" && r.targetType === "product") {
+            db.products = db.products.filter((x) => x.id !== r.targetId);
+            audit(db, "listing.remove", "product", r.targetId, `Via report ${r.id}: ${r.reason}`);
+          }
+          if (body.action === "hide_listing" && r.targetType === "product") {
+            const prod = db.products.find((x) => x.id === r.targetId);
+            if (prod) prod.isAvailable = false;
+            audit(db, "listing.hide", "product", r.targetId, `Via report ${r.id}: ${r.reason}`);
+          }
+          audit(db, "report.resolve", "report", r.id, str(body.reason, 500) || r.reason);
+          return { ok: true };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+      if (route === "admin/users" && method === "GET") {
+        const db = await readDB();
+        return ok({ users: db.users.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role,
+          adminRole: u.adminRole || null, isSuspended: !!u.isSuspended, warnings: u.warnings || 0,
+          campusId: u.campusId, createdAt: u.createdAt,
+          storeName: db.stores.find((s) => s.ownerId === u.id)?.name || "" })) });
+      }
+      if (parts[1] === "users" && parts.length === 3 && method === "PATCH") {
+        const action = str(body.action, 40);
+        if (["promote_sub", "demote", "reset_password"].includes(action)) { const e = fullOnly(); if (e) return e; }
+        const result = await mutate((db) => {
+          const t = db.users.find((x) => x.id === parts[2]);
+          if (!t) return { error: "User not found", status: 404 };
+          if (t.adminRole === "full_admin" && t.id !== user.id)
+            return { error: "The full admin account cannot be modified by others.", status: 403 };
+          if (!isFull && t.adminRole) return { error: "Sub admins cannot modify admin accounts.", status: 403 };
+          if (action === "suspend") { t.isSuspended = true; t.suspensionReason = str(body.reason, 500); }
+          else if (action === "unsuspend") { t.isSuspended = false; t.suspensionReason = undefined; }
+          else if (action === "warn") { t.warnings = (t.warnings || 0) + 1;
+            notify(db, t.id, "Warning from VibeMarket moderation", str(body.reason, 500) || "Please follow marketplace rules."); }
+          else if (action === "promote_sub") { if (t.adminRole === "full_admin") return { error: "Already full admin.", status: 409 }; t.adminRole = "sub_admin"; }
+          else if (action === "demote") { if (t.id === user.id) return { error: "You cannot demote yourself.", status: 403 }; t.adminRole = undefined; }
+          else if (action === "reset_password") {
+            if (t.adminRole !== "sub_admin") return { error: "Password reset here is only for sub-admin accounts.", status: 400 };
+            if (String(body.newPassword || "").length < 10) return { error: "New password must be at least 10 characters.", status: 400 };
+            t.passwordHash = hashPassword(String(body.newPassword));
+          } else return { error: "Unknown action.", status: 400 };
+          audit(db, `user.${action}`, "user", t.id, str(body.reason, 500));
+          return { ok: true };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+      if (parts[1] === "users" && parts.length === 3 && method === "DELETE") {
+        const e = fullOnly(); if (e) return e;
+        const result = await mutate((db) => {
+          const t = db.users.find((x) => x.id === parts[2]);
+          if (!t) return { error: "User not found", status: 404 };
+          if (t.id === user.id || t.adminRole === "full_admin") return { error: "This account cannot be deleted.", status: 403 };
+          db.users = db.users.filter((x) => x.id !== t.id);
+          audit(db, "user.delete", "user", t.id, str(body.reason, 500));
+          return { ok: true };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+      if (route === "admin/listings" && method === "GET") {
+        const db = await readDB();
+        return ok({ products: db.products.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((p) => enrichProduct(db, p)) });
+      }
+      if (parts[1] === "listings" && parts.length === 3 && method === "DELETE") {
+        await mutate((db) => { db.products = db.products.filter((x) => x.id !== parts[2]);
+          audit(db, "listing.remove", "product", parts[2], str(body.reason, 500)); });
+        return ok({ ok: true });
+      }
+      if (parts[1] === "listings" && parts.length === 3 && method === "PATCH") {
+        await mutate((db) => { const p = db.products.find((x) => x.id === parts[2]);
+          if (p) p.isAvailable = body.action !== "hide";
+          audit(db, body.action === "hide" ? "listing.hide" : "listing.unhide", "product", parts[2], str(body.reason, 500)); });
+        return ok({ ok: true });
+      }
+      if (route === "admin/stores" && method === "GET") {
+        const db = await readDB();
+        return ok({ stores: db.stores.map((s) => ({ ...s, productCount: db.products.filter((p) => p.storeId === s.id).length })) });
+      }
+      if (parts[1] === "stores" && parts.length === 3 && method === "DELETE") {
+        const e = fullOnly(); if (e) return e;
+        await mutate((db) => { db.stores = db.stores.filter((x) => x.id !== parts[2]);
+          db.products = db.products.filter((x) => x.storeId !== parts[2]);
+          audit(db, "store.remove", "store", parts[2], str(body.reason, 500)); });
+        return ok({ ok: true });
+      }
+      if (route === "admin/verification" && method === "GET") {
+        const db = await readDB();
+        return ok({ submissions: db.verificationSubmissions.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((v) => ({ ...v, userName: db.users.find((u) => u.id === v.userId)?.name || "",
+            storeName: db.stores.find((s) => s.id === v.storeId)?.name || "" })) });
+      }
+      if (parts[1] === "verification" && parts.length === 3 && method === "PATCH") {
+        if (!["approved", "rejected"].includes(body.status)) return err("Status must be approved or rejected.");
+        const result = await mutate((db) => {
+          const v = db.verificationSubmissions.find((x) => x.id === parts[2]);
+          if (!v) return { error: "Submission not found", status: 404 };
+          v.status = body.status;
+          const store = db.stores.find((s) => s.id === v.storeId) || db.stores.find((s) => s.ownerId === v.userId);
+          // The ONLY path to a verified badge: admin approval here.
+          if (store) store.verified = body.status === "approved";
+          notify(db, v.userId, body.status === "approved" ? "Your store is now verified ✓" : "Verification not approved",
+            body.status === "approved" ? "Your verified badge now shows on your storefront and listings."
+              : "Your verification submission was not approved. Your store keeps working normally.");
+          audit(db, `verification.${body.status}`, "verification", v.id, str(body.reason, 500));
+          return { ok: true };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+      if (route === "admin/orders" && method === "GET") {
+        const db = await readDB();
+        let list = db.orders.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        if (q.get("status")) list = list.filter((o) => o.status === q.get("status"));
+        return ok({ orders: list.map((o) => ({ ...o, paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined,
+          storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
+      }
+      if (route === "admin/audit" && method === "GET") {
+        const db = await readDB();
+        return ok({ auditLog: db.auditLog.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 200) });
+      }
+      return err("Not found", 404);
+    }
+
+    // ---------- notifications / reports / verification ----------
+    if (route === "notifications" && method === "GET") {
+      const db = await readDB();
+      return ok({ notifications: db.notifications.filter((n) => n.userId === user.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) });
+    }
+    if (route === "notifications/read" && method === "POST") {
+      await mutate((db) => { for (const n of db.notifications)
+        if (n.userId === user.id && (!body.id || n.id === body.id)) n.isRead = true; });
+      return ok({ ok: true });
+    }
+    if (route === "reports" && method === "POST") {
+      if (!["product", "store", "order"].includes(body.targetType) || !str(body.reason, 200))
+        return err("Choose a reason for your report.");
+      await mutate((db) => { db.reports.push({ id: newId(), reporterId: user.id,
+        targetType: body.targetType, targetId: str(body.targetId, 100), reason: str(body.reason, 200),
+        details: str(body.details, 2000), status: "open", createdAt: now() }); });
+      return ok({ ok: true }, 201);
+    }
+    if (route === "verification" && method === "POST") {
+      if (user.role !== "seller") return err("Verification is for sellers.", 403);
+      const doc = body.documentDataUrl ? validImages([body.documentDataUrl], 1) : [];
+      if (doc === null) return err("Document image is too large.");
+      await mutate((db) => { db.verificationSubmissions.push({ id: newId(), userId: user.id,
+        storeId: db.stores.find((s) => s.ownerId === user.id)?.id,
+        documentType: str(body.documentType, 80) || "Student ID", note: str(body.note, 1000),
+        documentDataUrl: doc[0], status: "pending", createdAt: now() }); });
+      return ok({ ok: true, status: "pending" }, 201);
+    }
+    if (route === "verification" && method === "GET") {
+      const db = await readDB();
+      return ok({ submissions: db.verificationSubmissions.filter((v) => v.userId === user.id)
+        .map(({ documentDataUrl: _omit, ...rest }) => rest) });
+    }
+
+    return err("Not found", 404);
+  } catch (e) {
+    console.error(e);
+    return err("Something went wrong. Please try again.", 500);
+  }
+}
+
+export const GET = handler;
+export const POST = handler;
+export const PATCH = handler;
+export const DELETE = handler;

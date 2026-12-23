@@ -1,0 +1,89 @@
+# VibeMarket — Your Campus. Your Marketplace.
+
+A mobile-first student marketplace for campuses across Lagos, Nigeria
+(LASUSTECH, UNILAG, LASU, LASUED, YABATECH, Pan-Atlantic, Caleb, Augustine,
+Anchor, FCET Akoka, NOUN Lagos, and more). Prices in Nigerian Naira (₦).
+Built from scratch with Next.js — not Lovable.
+
+Buyers discover real products, visit seller storefronts (`/store/[slug]`),
+save favourites, message sellers in-app (buyers start conversations; sellers
+reply), place orders in-app, upload a payment screenshot after paying the
+seller directly, and track the order on a visual timeline. Sellers publish
+listings immediately (no approval, verification optional), manage products
+and orders, share payment instructions/bank details in chat or on the order,
+and confirm payment only after checking their own bank account.
+
+**VibeMarket does not process or guarantee payments.** No payment gateway,
+wallets, escrow, or commission. A payment screenshot never auto-marks an
+order paid — only the seller confirms.
+
+## Stack
+- Next.js (App Router) + TypeScript + Tailwind CSS
+- Auth: email/password (scrypt hashing), signed httpOnly session cookie
+- Data: table-like collections in one JSON document
+  (`users, stores, products, orders, conversations, messages, notifications,
+  savedProducts, reports, verificationSubmissions, reviews, productViews, campuses`)
+  - Production: **private Vercel Blob** store (`BLOB_READ_WRITE_TOKEN`, set
+    automatically when the store is connected to the Vercel project)
+  - Local/dev/test: JSON file at `DATA_FILE` (default `./data.json`)
+- Images: compressed client-side, stored as size-limited data URLs in records
+- PWA: manifest, generated 192/512 icons, service worker caching only public
+  static assets + offline page (never API/private data), standalone display
+
+## Run locally
+```bash
+npm install
+cp .env.example .env.local   # set AUTH_SECRET
+npm run dev
+```
+
+## Environment variables
+| Var | Purpose |
+|---|---|
+| `AUTH_SECRET` | Required in production. Signs session cookies. Never commit it. |
+| `BLOB_READ_WRITE_TOKEN` | Production data store (private Vercel Blob). Set by connecting the Blob store. |
+| `DATA_FILE` | Local/test only: path to JSON data file. Overrides Blob when set. |
+| `SMTP_HOST/PORT/USER/PASS/FROM` | Optional. Enables password-reset emails. Without SMTP, reset tokens are generated but **cannot be delivered**, so password reset by email will not work until SMTP is configured. Tokens are never exposed via the API. |
+| `APP_URL` | Optional. Base URL used in reset emails. |
+
+## Tests
+```bash
+npm run build
+DATA_FILE=/tmp/vm-test.json AUTH_SECRET=test npm start &  # then:
+BASE_URL=http://localhost:3000 npm run test:e2e
+```
+The E2E script exercises seller/buyer registration, store + product creation,
+discovery, saving, ordering (incl. idempotency), buyer-initiated chat
+(seller-initiated chat is rejected), payment screenshot upload → seller
+confirmation, fulfilment → completion, notifications, authorization checks
+(other users cannot read orders/threads/proofs), and campus filtering.
+
+## Known limitations & migration path
+- **Blob JSON concurrency:** writes are serialized per server process with
+  read-modify-write of one document. Fine for launch scale; under heavy
+  concurrent traffic across instances, a write could overwrite another.
+  Migrate to Postgres (e.g. Neon/Vercel Postgres) with one table per
+  collection and row-level checks mirroring the API authorization, then move
+  images to Blob storage with URLs instead of data URLs.
+- **Data-URL images:** capped (~450KB each after compression, max 6/product)
+  to keep the JSON document manageable.
+- **Password reset** needs SMTP env vars (above).
+- **Verification:** submissions are stored privately as `pending`; there is
+  deliberately no admin account/approval UI yet, so no verified badges are
+  shown until a genuine review process exists.
+- Reviews are completed-order only; ratings are never fabricated.
+
+## Admin
+- **Full admin:** `omoleewotheophilus@gmail.com`, claimed via one-time code at
+  `/admin/claim` (only the SHA-256 hash lives in `ADMIN_CLAIM_CODE_HASH` env;
+  the code is disabled after first use and should be rotated/removed then).
+  Registering with that email alone grants nothing until the claim succeeds.
+- **Sub admin:** seeded account "Aira (Sub Admin)" (`aira@vibemarket.local`),
+  password stored only as a scrypt hash. Moderation only: reports, hide/remove
+  listings, warn/suspend users, verification review. Cannot change roles,
+  touch the full admin, or delete users. Full admin can reset its password
+  from `/admin` → Users.
+- Full admin: everything, incl. store removal, user deletion, promote/demote
+  sub admins, dispute/order view, platform stats.
+- Verification approval in `/admin` is the **only** path to a verified badge.
+- Every admin action is written to the audit log (actor, role, action, target).
