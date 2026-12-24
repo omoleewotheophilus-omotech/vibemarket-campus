@@ -86,7 +86,7 @@ export function ProductCard({ p }: { p: ProductT }) {
 export function StoreCard({ s }: { s: StoreT }) {
   return <Link href={`/store/${s.slug}`} className="group flex flex-col overflow-hidden rounded-lg border border-line bg-white transition hover:shadow-pop">
     <div className="h-24 overflow-hidden bg-brand-50">
-      {s.coverUrl && <img src={s.coverUrl} alt="" className="h-full w-full object-cover" loading="lazy" />}
+      {s.coverUrl && <img src={s.coverUrl} alt={`${s.name} cover`}  className="h-full w-full object-cover" loading="lazy" />}
     </div>
     <div className="flex flex-1 flex-col px-4 pb-4">
       <div className="-mt-6 mb-2.5"><Avatar name={s.name} src={s.logoUrl} size="h-12 w-12 text-lg ring-2 ring-white" /></div>

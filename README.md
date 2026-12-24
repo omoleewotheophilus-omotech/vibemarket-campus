@@ -88,3 +88,19 @@ confirmation, fulfilment → completion, notifications, authorization checks
   sub admins, dispute/order view, platform stats.
 - Verification approval in `/admin` is the **only** path to a verified badge.
 - Every admin action is written to the audit log (actor, role, action, target).
+
+## SEO & Google Search Console
+
+Canonical domain: https://vibemarket.com.ng (www redirects to apex).
+Implemented: metadataBase + canonicals, Open Graph/Twitter cards (`/opengraph-image`, generated from code),
+dynamic product/store metadata, `/sitemap.xml` (static pages, categories, real
+stores/products), `/robots.txt` (private areas disallowed), and JSON-LD
+(Organization/WebSite+SearchAction, Product, Store, BreadcrumbList) from real data only.
+
+To verify in Google Search Console (owner account officialvibemarket@gmail.com):
+1. Add a URL-prefix property for `https://vibemarket.com.ng`.
+2. Choose the HTML tag method and copy only the token value.
+3. Set `GOOGLE_SITE_VERIFICATION=<token>` in Vercel Production env and redeploy
+   (the meta tag is emitted automatically; token is not a password).
+4. Click Verify in Search Console, then submit `sitemap.xml`.
+Alternative: a Domain property needs a DNS TXT record at HostAfrica instead.

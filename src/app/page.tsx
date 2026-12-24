@@ -3,6 +3,8 @@ import { readDB } from "@/lib/db";
 import { CATEGORIES } from "@/lib/types";
 import { EmptyState, ProductCard, Section, StoreCard, productGrid } from "@/components/ui";
 import HeroSearch from "@/components/HeroSearch";
+import JsonLd from "@/components/JsonLd";
+import { SITE_URL, SITE_DESCRIPTION, abs } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +44,17 @@ export default async function Home() {
   const popularSearches = ["Sneakers", "iPhone", "Jollof", "Textbooks", "Skincare", "Haircut"];
 
   return <>
+    <JsonLd data={[
+      { "@context": "https://schema.org", "@type": "Organization", name: "VibeMarket",
+        url: SITE_URL, logo: abs("/icon-512.png"), email: "officialvibemarket@gmail.com",
+        description: SITE_DESCRIPTION,
+        areaServed: { "@type": "City", name: "Lagos, Nigeria" } },
+      { "@context": "https://schema.org", "@type": "WebSite", name: "VibeMarket",
+        url: SITE_URL, inLanguage: "en-NG",
+        potentialAction: { "@type": "SearchAction",
+          target: { "@type": "EntryPoint", urlTemplate: `${SITE_URL}/explore?search={search_term_string}` },
+          "query-input": "required name=search_term_string" } },
+    ]} />
     <section className="border-b border-line bg-[#f7f5fb]">
       <div className="mx-auto grid max-w-site items-center gap-10 px-4 py-12 sm:py-16 lg:grid-cols-[1.15fr_.85fr] lg:px-8">
         <div>

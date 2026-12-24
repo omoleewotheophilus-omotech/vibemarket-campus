@@ -5,6 +5,8 @@ import { readDB } from "@/lib/db";
 import { EmptyState, ProductCard, ReportButton, VerifiedBadge, productGrid } from "@/components/ui";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
+import JsonLd from "@/components/JsonLd";
+import { SITE_URL, abs, metaDescription, ogImageFor } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
@@ -24,18 +26,39 @@ async function load(slug: string) {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const data = await load((await params).slug);
-  if (!data) return { title: "Store not found" };
-  return { title: data.store.name, description: data.store.description || `${data.store.name} on VibeMarket — Lagos campus marketplace.` };
+  if (!data) return { title: "Store not found", robots: { index: false, follow: false } };
+  const { store, campus, products } = data;
+  const title = `${store.name}${campus ? ` — ${campus.shortName}` : ""}`;
+  const description = metaDescription(store.description,
+    `${store.name} on VibeMarket, the Lagos campus marketplace${campus ? ` at ${campus.shortName}, ${campus.city}` : ""}. ${products.length} product${products.length === 1 ? "" : "s"} listed — shop and chat in-app.`);
+  const url = abs(`/store/${store.slug}`);
+  const image = ogImageFor(store.coverUrl || store.logoUrl);
+  return { title, description, alternates: { canonical: url },
+    openGraph: { title: `${title} · VibeMarket`, description, url, type: "website",
+      siteName: "VibeMarket", locale: "en_NG", images: [{ url: image, alt: store.name }] },
+    twitter: { card: "summary_large_image", title: `${title} · VibeMarket`, description, images: [image] } };
 }
 
 export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
   const data = await load((await params).slug);
   if (!data) notFound();
   const { store, products, reviews, campus } = data;
+  const rating = reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null;
   return <div className="mx-auto max-w-site px-4 py-6">
+    <JsonLd data={[
+      { "@context": "https://schema.org", "@type": "Store", name: store.name,
+        url: abs(`/store/${store.slug}`),
+        description: metaDescription(store.description, `${store.name} on VibeMarket.`),
+        ...(campus ? { areaServed: `${campus.shortName}, ${campus.city}` } : {}),
+        ...(rating ? { aggregateRating: { "@type": "AggregateRating", ratingValue: rating, reviewCount: reviews.length } } : {}) },
+      { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: SITE_URL },
+        { "@type": "ListItem", position: 2, name: "Stores", item: abs("/stores") },
+        { "@type": "ListItem", position: 3, name: store.name, item: abs(`/store/${store.slug}`) } ] },
+    ]} />
     <div className="overflow-hidden rounded-lg bg-white shadow-card border border-line">
       <div className="h-32 sm:h-44 bg-brand-50">
-        {store.coverUrl && <img src={store.coverUrl} alt="" className="h-full w-full object-cover" />}
+        {store.coverUrl && <img src={store.coverUrl} alt={`${store.name} cover`}  className="h-full w-full object-cover" />}
       </div>
       <div className="p-5 sm:p-7 pt-0">
         <div className="-mt-10 mb-3 flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-brand-100 text-3xl font-bold text-brand-700">
