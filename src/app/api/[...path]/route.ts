@@ -76,6 +76,33 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
   const q = url.searchParams;
 
   try {
+    // TEMPORARY maintenance: remove exact test accounts only. Token-guarded.
+    if (route === "maintenance/cleanup-test-users" && method === "POST") {
+      const expected = process.env.CLEANUP_TOKEN || "";
+      const given = req.headers.get("x-maintenance-token") || "";
+      if (!expected || given.length !== expected.length ||
+        !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected)))
+        return err("Not found", 404);
+      const TEST_EMAILS = ["officialvibemarket+verifytest2@gmail.com",
+        "officialvibemarket+verifytest3@gmail.com",
+        "killswitch-test-1798126005@example.com"];
+      const result = await mutate((db) => {
+        const targets = db.users.filter((u) => TEST_EMAILS.includes(u.email) && !u.adminRole);
+        const ids = new Set(targets.map((u) => u.id));
+        const before = { users: db.users.length, stores: db.stores.length, products: db.products.length,
+          fullAdmin: db.users.some((u) => u.adminRole === "full_admin"),
+          subAdmin: db.users.some((u) => u.adminRole === "sub_admin") };
+        db.users = db.users.filter((u) => !ids.has(u.id));
+        db.notifications = db.notifications.filter((n) => !ids.has(n.userId));
+        db.savedProducts = db.savedProducts.filter((s) => !ids.has(s.userId));
+        db.productViews = db.productViews.filter((v) => !ids.has(v.userId || ""));
+        const after = { users: db.users.length, stores: db.stores.length, products: db.products.length,
+          fullAdmin: db.users.some((u) => u.adminRole === "full_admin"),
+          subAdmin: db.users.some((u) => u.adminRole === "sub_admin") };
+        return { removed: targets.map((u) => u.email), before, after };
+      });
+      return ok(result);
+    }
     // ---------- public / bootstrap ----------
     if (route === "bootstrap" && method === "GET") {
       const db = await readDB();
