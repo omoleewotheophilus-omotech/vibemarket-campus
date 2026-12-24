@@ -16,6 +16,17 @@ import path from "path";
 export const smtpConfigured = () =>
   !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 
+/**
+ * Kill-switch: verification enforcement/sending is active only when SMTP is
+ * configured AND EMAIL_VERIFICATION_ENABLED is not "false". Setting it to
+ * "false" (e.g. while SMTP credentials are broken) restores dormant
+ * behaviour — no gating, no code emails attempted — without removing the
+ * SMTP settings. Defaults to enabled when SMTP is present.
+ */
+export const emailVerificationEnabled = () =>
+  smtpConfigured() &&
+  (process.env.EMAIL_VERIFICATION_ENABLED || "").trim().toLowerCase() !== "false";
+
 const outboxFile = () =>
   process.env.MAIL_OUTBOX_FILE || "/tmp/vibemarket-mail-outbox.jsonl";
 
@@ -47,13 +58,25 @@ export async function sendMail(opts: {
     secure: port === 465,
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
   });
-  await transport.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
-    to: opts.to,
-    subject: opts.subject,
-    text: opts.text,
-    html: opts.html,
-  });
+  try {
+    await transport.sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      to: opts.to,
+      subject: opts.subject,
+      text: opts.text,
+      html: opts.html,
+    });
+  } catch (e) {
+    // Log only the error category (never credentials or message content)
+    // so SMTP misconfiguration is diagnosable from runtime logs.
+    const err = e as { code?: string; responseCode?: number; command?: string };
+    console.error("[mail] SMTP send failed", {
+      code: err.code || "unknown",
+      responseCode: err.responseCode || null,
+      command: err.command || null,
+    });
+    throw e;
+  }
   return { sent: true, configured: true, via: "smtp" };
 }
 

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { mutate, readDB } from "@/lib/db";
 import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
-import { passwordResetEmail, sendMail, smtpConfigured, verificationEmail } from "@/lib/mail";
+import { emailVerificationEnabled, passwordResetEmail, sendMail, verificationEmail } from "@/lib/mail";
 import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -41,12 +41,13 @@ function issueVerifyCode(u: DB["users"][number]): string {
   return code;
 }
 async function sendVerifyCode(u: { email: string; name: string }, code: string) {
+  if (!emailVerificationEnabled()) return { sent: false, configured: false };
   try { return await sendMail({ to: u.email, ...verificationEmail(code, u.name) }); }
-  catch { return { sent: false, configured: smtpConfigured() }; }
+  catch { return { sent: false, configured: emailVerificationEnabled() }; }
 }
 /** 403 response when the action needs a verified email, else null. */
 function requireVerifiedEmail(user: DB["users"][number], action: string) {
-  if (!smtpConfigured() || isEmailVerified(user)) return null;
+  if (!emailVerificationEnabled() || isEmailVerified(user)) return null;
   return err(`Verify your email first to ${action}. We sent a 6-digit code to ${user.email}.`,
     403, { code: "email_unverified" });
 }
@@ -79,9 +80,9 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     if (route === "bootstrap" && method === "GET") {
       const db = await readDB();
       return ok({ user: user ? publicUser(user) : null, campuses: db.campuses, categories: CATEGORIES,
-        emailVerification: { configured: smtpConfigured(),
+        emailVerification: { configured: emailVerificationEnabled(),
           verified: user ? isEmailVerified(user) : null,
-          required: !!user && smtpConfigured() && !isEmailVerified(user),
+          required: !!user && emailVerificationEnabled() && !isEmailVerified(user),
           lastSentAt: user?.verifyCodeLastSentAt || null },
         unread: user ? db.notifications.filter((n) => n.userId === user.id && !n.isRead).length : 0,
         hasStore: user ? db.stores.some((s) => s.ownerId === user.id) : false,
@@ -181,7 +182,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
       await createSession(created.user.id);
       const mail = await sendVerifyCode(created.user, created.code);
       return ok({ user: publicUser(created.user),
-        emailVerification: { configured: mail.configured, sent: mail.sent, required: smtpConfigured() } }, 201);
+        emailVerification: { configured: mail.configured, sent: mail.sent, required: emailVerificationEnabled() } }, 201);
     }
     if (route === "auth/login" && method === "POST") {
       const db = await readDB();
@@ -263,7 +264,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     }
     if (route === "auth/resend-verification" && method === "POST") {
       if (isEmailVerified(user)) return ok({ ok: true, alreadyVerified: true });
-      if (!smtpConfigured() && process.env.NODE_ENV === "production")
+      if (!emailVerificationEnabled())
         return ok({ ok: false, configured: false,
           message: "Email sending is not configured yet, so verification is not active. You can keep using VibeMarket." });
       const lastSent = user.verifyCodeLastSentAt ? Date.parse(user.verifyCodeLastSentAt) : 0;
@@ -282,8 +283,8 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     }
 
     if (route === "me" && method === "GET") return ok({ user: publicUser(user),
-      emailVerification: { configured: smtpConfigured(), verified: isEmailVerified(user),
-        required: smtpConfigured() && !isEmailVerified(user),
+      emailVerification: { configured: emailVerificationEnabled(), verified: isEmailVerified(user),
+        required: emailVerificationEnabled() && !isEmailVerified(user),
         lastSentAt: user.verifyCodeLastSentAt || null } });
     if (route === "me" && method === "PATCH") {
       const avatar = body.avatarUrl === undefined ? undefined : validImages([body.avatarUrl], 1);
@@ -712,7 +713,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           pendingVerification: db.verificationSubmissions.filter((v) => v.status === "pending").length,
           conversations: db.conversations.length,
           unverifiedUsers: db.users.filter((u) => !isEmailVerified(u)).length },
-          adminRole: user.adminRole, emailSendingConfigured: smtpConfigured() });
+          adminRole: user.adminRole, emailSendingConfigured: emailVerificationEnabled() });
       }
       if (route === "admin/reports" && method === "GET") {
         const db = await readDB();
