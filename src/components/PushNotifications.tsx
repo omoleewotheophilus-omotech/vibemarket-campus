@@ -1,17 +1,25 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary } from "@/lib/client";
+import { shouldShowPushBanner, type PushState } from "@/lib/push-state";
 
 /* Web Push permission UX.
  * Rules: never prompt on first page load; explain first, prompt only from
  * an explicit Enable tap; dismissal remembered; honest states for
  * unsupported browsers, denied permission, and iOS (installed app only). */
 
-type PushState = "loading" | "unsupported" | "ios-not-installed" | "denied"
-  | "subscribed" | "default" | "not-configured";
-
 const DISMISS_KEY = "vm-push-dismissed-at";
-const DISMISS_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
+/* Endpoint this device enabled push with. Lets the banner stay hidden
+ * immediately and across reloads, even before async checks finish. */
+const ENABLED_KEY = "vm-push-enabled-endpoint";
+/* User explicitly turned push off on this device: permission may still be
+ * "granted" in the browser, so never silently resubscribe after this. */
+const OPTED_OUT_KEY = "vm-push-opted-out";
+/* Banner (layout) and settings card (profile/seller) are separate
+ * components; this event keeps every instance in sync so enabling in
+ * one place hides/updates the other without a reload. */
+const CHANGED_EVENT = "vm-push-changed";
+const broadcastPushChanged = () => window.dispatchEvent(new Event(CHANGED_EVENT));
 
 function urlBase64ToUint8Array(base64: string) {
   const padding = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -35,13 +43,43 @@ export function usePush() {
       }
       const status = await api("/api/push/status").catch(() => null);
       if (!status?.configured) { setState("not-configured"); return; }
-      if (Notification.permission === "denied") { setState("denied"); return; }
+      if (Notification.permission === "denied") {
+        localStorage.removeItem(ENABLED_KEY); setState("denied"); return;
+      }
       const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      setState(sub && Notification.permission === "granted" ? "subscribed" : "default");
+      let sub = await reg.pushManager.getSubscription();
+      if (Notification.permission === "granted" && !localStorage.getItem(OPTED_OUT_KEY)) {
+        // Permission already granted: heal a lost/rotated subscription
+        // silently (no prompt) instead of asking the user to enable again.
+        if (!sub && status.publicKey) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(status.publicKey),
+          }).catch(() => null);
+        }
+        if (sub) {
+          // Make sure the server has this device (idempotent re-register
+          // only when it looks missing, to avoid a write on every load).
+          if (localStorage.getItem(ENABLED_KEY) !== sub.endpoint || !status.devices) {
+            await api("/api/push/subscribe", { method: "POST",
+              body: JSON.stringify({ subscription: sub.toJSON(), userAgent: navigator.userAgent }) })
+              .catch(() => {});
+          }
+          localStorage.setItem(ENABLED_KEY, sub.endpoint);
+          setState("subscribed");
+          return;
+        }
+      }
+      localStorage.removeItem(ENABLED_KEY);
+      setState("default");
     } catch { setState("unsupported"); }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    const onChanged = () => { refresh(); };
+    window.addEventListener(CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(CHANGED_EVENT, onChanged);
+  }, [refresh]);
 
   const enable = useCallback(async () => {
     setBusy(true); setError("");
@@ -58,7 +96,10 @@ export function usePush() {
       });
       await api("/api/push/subscribe", { method: "POST",
         body: JSON.stringify({ subscription: sub.toJSON(), userAgent: navigator.userAgent }) });
+      localStorage.removeItem(OPTED_OUT_KEY);
+      localStorage.setItem(ENABLED_KEY, sub.endpoint);
       setState("subscribed");
+      broadcastPushChanged();
       return true;
     } catch {
       setError("Notifications could not be enabled on this device. Please try again.");
@@ -76,7 +117,11 @@ export function usePush() {
           body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
         await sub.unsubscribe().catch(() => {});
       }
+      localStorage.removeItem(ENABLED_KEY);
+      localStorage.setItem(OPTED_OUT_KEY, "1");
+      localStorage.setItem(DISMISS_KEY, String(Date.now())); // don't nag via banner
       setState("default");
+      broadcastPushChanged();
     } catch { setError("Could not turn notifications off. Please try again."); }
     finally { setBusy(false); }
   }, []);
@@ -93,12 +138,16 @@ const BellIcon = () => (
 
 /** Dismissible banner shown to logged-in users who have not enabled push. */
 export function PushBanner({ isSeller }: { isSeller?: boolean }) {
-  const { state, busy, enable } = usePush();
+  const { state, busy, error, enable } = usePush();
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (state !== "default") return;
-    const dismissedAt = Number(localStorage.getItem(DISMISS_KEY) || 0);
-    if (Date.now() - dismissedAt < DISMISS_COOLDOWN_MS) return;
+    const canShow = shouldShowPushBanner({
+      state,
+      dismissedAt: Number(localStorage.getItem(DISMISS_KEY) || 0),
+      enabledOnDevice: !!localStorage.getItem(ENABLED_KEY),
+      now: Date.now(),
+    });
+    if (!canShow) { setVisible(false); return; }
     const t = setTimeout(() => setVisible(true), 4000); // never on first load
     return () => clearTimeout(t);
   }, [state]);
@@ -118,6 +167,7 @@ export function PushBanner({ isSeller }: { isSeller?: boolean }) {
           className="min-h-[40px] rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50">
           {busy ? "Enabling…" : "Enable notifications"}
         </button>
+        {error && <span className="w-full text-center text-sm font-medium text-red-700">{error}</span>}
         <button type="button" onClick={dismiss}
           className="min-h-[40px] rounded-md px-3 py-2 text-sm font-semibold text-muted transition hover:text-ink">
           Not now

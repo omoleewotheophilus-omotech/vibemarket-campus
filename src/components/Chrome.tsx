@@ -158,7 +158,7 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<any>(null);
   useEffect(() => { api("/api/bootstrap").then(setMe).catch(() => {}); }, [pathname]);
   useEffect(() => {
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").then((r) => r.update()).catch(() => {});
     // Capture the browser install event so our own polished install card
     // (and the footer/profile items) can trigger it at the right moment.
     const onPrompt = (e: Event) => {
