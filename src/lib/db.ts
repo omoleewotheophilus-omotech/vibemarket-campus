@@ -27,6 +27,7 @@ function ensureSeed(db: DB): DB {
   if (!db.users.some((u) => u.email === aira.email)) db.users.push(aira);
   db.auditLog = db.auditLog || []; db.settings = db.settings || {};
   db.conversations = db.conversations || []; db.messages = db.messages || [];
+  db.pushSubscriptions = db.pushSubscriptions || [];
   return db;
 }
 async function readRaw(): Promise<DB> {

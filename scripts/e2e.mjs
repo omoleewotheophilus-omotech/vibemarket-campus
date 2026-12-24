@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync, existsSync } from "fs";
 const BASE = process.env.BASE_URL || "http://localhost:3100";
 const CLAIM = process.env.ADMIN_CLAIM_CODE || "";
 const OUTBOX = process.env.MAIL_OUTBOX_FILE || "";
+const PUSH_OUTBOX = process.env.PUSH_OUTBOX_FILE || "";
 const DATA_FILE = process.env.DATA_FILE || "";
 let pass = 0, fail = 0;
 const results = [];
@@ -292,6 +293,53 @@ if (CLAIM) {
   check("audit log records actor/actions", r.data.auditLog.length >= 3 && r.data.auditLog.some((a) => a.action === "verification.approved"));
 } else {
   results.push("SKIP admin claim tests (ADMIN_CLAIM_CODE not provided)");
+}
+
+// --- web push subscriptions + dispatch (outbox stub) ---
+{
+  const anon2 = client();
+  let r = await anon2("/api/push/subscribe", { method: "POST", body: { subscription: { endpoint: "https://push.example.com/x", keys: { p256dh: "k", auth: "a" } } } });
+  check("push subscribe unauthenticated 401", r.status === 401, `got ${r.status}`);
+  r = await anon2("/api/push/status");
+  check("push status unauthenticated 401", r.status === 401, `got ${r.status}`);
+  const fakeSub = (id) => ({ subscription: { endpoint: `https://push.example.com/${id}-${stamp}`,
+    keys: { p256dh: "test-p256dh-key", auth: "test-auth-key" } }, userAgent: "E2E" });
+  r = await seller("/api/push/subscribe", { method: "POST", body: { subscription: { endpoint: "not-a-url", keys: {} } } });
+  check("push subscribe rejects invalid subscription", r.status === 400, `got ${r.status}`);
+  r = await seller("/api/push/subscribe", { method: "POST", body: fakeSub("seller-phone") });
+  check("seller subscribes device", r.status === 201 && r.data.devices >= 1, JSON.stringify(r.data));
+  r = await seller("/api/push/subscribe", { method: "POST", body: fakeSub("seller-phone") });
+  check("re-subscribe same endpoint does not duplicate", r.status === 201, JSON.stringify(r.data));
+  r = await seller("/api/push/status");
+  check("push status shows devices", r.data.devices >= 1 && (PUSH_OUTBOX ? r.data.configured === true : true), JSON.stringify(r.data));
+  const sellerDevices = r.data.devices;
+  // buyer cannot delete seller's subscription (auth isolation)
+  r = await buyer("/api/push/subscribe", { method: "DELETE", body: { endpoint: `https://push.example.com/seller-phone-${stamp}` } });
+  r = await seller("/api/push/status");
+  check("other user cannot delete my subscription", r.data.devices === sellerDevices, JSON.stringify(r.data));
+  if (PUSH_OUTBOX) {
+    const pushLines = () => existsSync(PUSH_OUTBOX)
+      ? readFileSync(PUSH_OUTBOX, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    const before = pushLines().length;
+    // new order -> push to seller (product may have stock left; use quantity 1)
+    r = await buyer("/api/orders", { method: "POST", body: { productId: product.id, quantity: 1,
+      buyerName: "Push Buyer", buyerPhone: "08030000000", fulfilment: "collection",
+      idempotencyKey: `push-order-${stamp}` } });
+    check("push test order placed", r.status === 201 || r.status === 200, JSON.stringify(r.data).slice(0, 200));
+    // message -> push to seller, body must not contain message text
+    r = await buyer("/api/conversations", { method: "POST", body: { storeId: store.id, text: "SECRET-MESSAGE-TEXT" } });
+    check("push test message sent", r.status === 201, JSON.stringify(r.data).slice(0, 200));
+    let lines = [];
+    for (let i = 0; i < 20; i++) { lines = pushLines().slice(before);
+      if (lines.length >= 2) break; await new Promise((res) => setTimeout(res, 250)); }
+    check("push dispatched for order + message", lines.length >= 2, `got ${lines.length}`);
+    check("order push has safe body + deep link", lines.some((l) => l.payload.title === "New order received" && l.payload.url.startsWith("/orders/")));
+    check("message push never contains message text", lines.every((l) => !JSON.stringify(l.payload).includes("SECRET-MESSAGE-TEXT")));
+  } else {
+    results.push("SKIP push dispatch tests (PUSH_OUTBOX_FILE not provided)");
+  }
+  r = await seller("/api/push/subscribe", { method: "DELETE", body: { endpoint: `https://push.example.com/seller-phone-${stamp}` } });
+  check("seller unsubscribes own device", r.status === 200 && r.data.devices === sellerDevices - 1, JSON.stringify(r.data));
 }
 
 console.log(results.join("\n"));

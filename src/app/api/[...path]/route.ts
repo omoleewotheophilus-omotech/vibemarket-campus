@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import crypto from "crypto";
 import { mutate, readDB } from "@/lib/db";
 import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
 import { emailVerificationEnabled, passwordResetEmail, sendMail, verificationEmail } from "@/lib/mail";
+import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
 import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -52,8 +53,11 @@ function requireVerifiedEmail(user: DB["users"][number], action: string) {
     403, { code: "email_unverified" });
 }
 
-function notify(db: DB, userId: string, title: string, message: string, link?: string) {
+function notify(db: DB, userId: string, title: string, message: string, link?: string, pushBody?: string) {
   db.notifications.push({ id: newId(), userId, title, message, link, isRead: false, createdAt: now() });
+  // Web Push alongside the in-app notification. Body is generic + product/store
+  // name only — never message text or payment details.
+  queuePush(userId, { title, body: pushBody || "Open VibeMarket to see the details.", url: link || "/notifications" });
 }
 const publicStore = (s: Store) => ({ ...s });
 function enrichProduct(db: DB, p: Product) {
@@ -66,7 +70,7 @@ function enrichProduct(db: DB, p: Product) {
     saves: db.savedProducts.filter((x) => x.productId === p.id).length };
 }
 
-async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const parts = (await ctx.params).path;
   const route = parts.join("/");
   const method = req.method;
@@ -487,8 +491,8 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           statusHistory: [{ status: "pending_acceptance", at: now(), by: user.id }],
           createdAt: now(), updatedAt: now() };
         db.orders.push(order);
-        notify(db, p.sellerId, "New order received", `${order.buyerName} ordered ${quantity} × ${p.name} (${order.reference}).`, `/orders/${order.id}`);
-        notify(db, user.id, "Order submitted", `Your order ${order.reference} for ${p.name} was sent to the seller.`, `/orders/${order.id}`);
+        notify(db, p.sellerId, "New order received", `${order.buyerName} ordered ${quantity} × ${p.name} (${order.reference}).`, `/orders/${order.id}`, `New order for ${p.name}. Tap to view and accept.`);
+        notify(db, user.id, "Order submitted", `Your order ${order.reference} for ${p.name} was sent to the seller.`, `/orders/${order.id}`, `Your order for ${p.name} was sent to the seller.`);
         return { order };
       });
       if ("error" in result) return err(result.error as string, result.status as number);
@@ -521,7 +525,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           if (!["accepted", "awaiting_payment"].includes(o.status))
             return { error: "Accept the order before adding payment instructions.", status: 409 };
           o.paymentInstructions = str(body.paymentInstructions, 2000); o.updatedAt = now();
-          notify(db, o.buyerId, "Payment instructions added", `The seller added payment instructions for order ${o.reference}.`, `/orders/${o.id}`);
+          notify(db, o.buyerId, "Payment instructions added", `The seller added payment instructions for order ${o.reference}.`, `/orders/${o.id}`, `Payment instructions are ready for your ${o.productName} order.`);
           return { order: o };
         }
         const next = body.status as OrderStatus;
@@ -545,7 +549,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           payment_confirmed: "Payment confirmed by seller", ready_for_collection: "Ready for collection",
           dispatched: "Order dispatched", completed: "Order completed", cancelled: "Order cancelled",
           disputed: "Problem reported on order" };
-        notify(db, other, titles[next] || "Order updated", `Order ${o.reference} (${o.productName}) is now: ${next.replaceAll("_", " ")}.`, `/orders/${o.id}`);
+        notify(db, other, titles[next] || "Order updated", `Order ${o.reference} (${o.productName}) is now: ${next.replaceAll("_", " ")}.`, `/orders/${o.id}`, `Your ${o.productName} order: ${next.replaceAll("_", " ")}.`);
         return { order: o };
       });
       if ("error" in result) return err(result.error as string, result.status as number);
@@ -581,7 +585,8 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
         o.status = "payment_proof_submitted"; o.updatedAt = now();
         o.statusHistory.push({ status: "payment_proof_submitted", at: now(), by: user.id });
         notify(db, o.sellerId, "Payment screenshot uploaded",
-          `Buyer uploaded payment proof for order ${o.reference}. Check your bank account, then confirm.`, `/orders/${o.id}`);
+          `Buyer uploaded payment proof for order ${o.reference}. Check your bank account, then confirm.`, `/orders/${o.id}`,
+          `Payment proof uploaded for ${o.productName}. Check your bank, then confirm.`);
         return { order: { ...o, paymentProof: { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } } };
         // NOTE: uploading proof NEVER auto-confirms payment. Only the seller confirms.
       });
@@ -618,7 +623,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           db.messages.push({ id: newId(), conversationId: conv.id, senderId: user.id,
             text: str(body.text, 2000), isRead: false, createdAt: now() });
           conv.lastMessageAt = now();
-          notify(db, store.ownerId, "New message", `${user.name} messaged ${store.name}.`, `/messages/${conv.id}`);
+          notify(db, store.ownerId, "New message", `${user.name} messaged ${store.name}.`, `/messages/${conv.id}`, `You have a new message for ${store.name}.`);
         }
         return { conversation: conv };
       });
@@ -661,7 +666,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           imageDataUrl: img?.[0], isRead: false, createdAt: now() };
         db.messages.push(msg); c.lastMessageAt = now();
         const other = c.buyerId === user.id ? c.sellerId : c.buyerId;
-        notify(db, other, "New message", `${user.name}: ${text.slice(0, 80) || "sent an image"}`, `/messages/${c.id}`);
+        notify(db, other, "New message", `${user.name}: ${text.slice(0, 80) || "sent an image"}`, `/messages/${c.id}`, "You have a new message on VibeMarket.");
         return { message: msg };
       });
       if ("error" in result) return err(result.error as string, result.status as number);
@@ -834,7 +839,9 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           if (store) store.verified = body.status === "approved";
           notify(db, v.userId, body.status === "approved" ? "Your store is now verified ✓" : "Verification not approved",
             body.status === "approved" ? "Your verified badge now shows on your storefront and listings."
-              : "Your verification submission was not approved. Your store keeps working normally.");
+              : "Your verification submission was not approved. Your store keeps working normally.",
+            "/sell/verification",
+            body.status === "approved" ? "Your verified badge is now live on your store." : "Open VibeMarket to see the update.");
           audit(db, `verification.${body.status}`, "verification", v.id, str(body.reason, 500));
           return { ok: true };
         });
@@ -865,6 +872,40 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
       await mutate((db) => { for (const n of db.notifications)
         if (n.userId === user.id && (!body.id || n.id === body.id)) n.isRead = true; });
       return ok({ ok: true });
+    }
+    // ---------- web push subscriptions (own devices only) ----------
+    if (route === "push/status" && method === "GET") {
+      const db = await readDB();
+      return ok({ configured: pushConfigured(), publicKey: vapidPublicKey(),
+        devices: (db.pushSubscriptions || []).filter((s) => s.userId === user.id).length });
+    }
+    if (route === "push/subscribe" && method === "POST") {
+      const sub = body.subscription || {};
+      const endpoint = str(sub.endpoint, 2000);
+      const p256dh = str(sub.keys?.p256dh, 500), auth = str(sub.keys?.auth, 500);
+      let endpointOk = false;
+      try { endpointOk = new URL(endpoint).protocol === "https:"; } catch { endpointOk = false; }
+      if (!endpointOk || !p256dh || !auth) return err("Invalid push subscription.");
+      const devices = await mutate((db) => {
+        db.pushSubscriptions = db.pushSubscriptions || [];
+        // An endpoint belongs to exactly one user: re-subscribing moves it.
+        db.pushSubscriptions = db.pushSubscriptions.filter((s) => s.endpoint !== endpoint);
+        db.pushSubscriptions.push({ id: newId(), userId: user.id, endpoint,
+          keys: { p256dh, auth }, userAgent: str(body.userAgent, 200),
+          createdAt: now(), updatedAt: now() });
+        return db.pushSubscriptions.filter((s) => s.userId === user.id).length;
+      });
+      return ok({ ok: true, devices }, 201);
+    }
+    if (route === "push/subscribe" && method === "DELETE") {
+      const endpoint = str(body.endpoint, 2000);
+      if (!endpoint) return err("Missing subscription endpoint.");
+      const devices = await mutate((db) => {
+        db.pushSubscriptions = (db.pushSubscriptions || [])
+          .filter((s) => !(s.endpoint === endpoint && s.userId === user.id));
+        return db.pushSubscriptions.filter((s) => s.userId === user.id).length;
+      });
+      return ok({ ok: true, devices });
     }
     if (route === "reports" && method === "POST") {
       if (!["product", "store", "order"].includes(body.targetType) || !str(body.reason, 200))
@@ -897,6 +938,11 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
   }
 }
 
+async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  const res = await handlerInner(req, ctx);
+  after(async () => { await flushPushQueue(); }); // push never blocks the response
+  return res;
+}
 export const GET = handler;
 export const POST = handler;
 export const PATCH = handler;

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/lib/client";
 import { CATEGORIES, formatNaira } from "@/lib/types";
 import { EmptyState, StatusPill } from "@/components/ui";
+import { PushSettingsCard } from "@/components/PushNotifications";
 
 export function SellerNav() {
   const links = [["Overview", "/sell"], ["My Store", "/sell/store"], ["My Products", "/sell/products"],
@@ -44,6 +45,7 @@ export function SellerDashboard() {
       {cards.map(([t, v]) => <div key={t as string} className="rounded-lg border border-line bg-white p-5 shadow-card">
         <p className="text-3xl font-bold text-brand-700">{v}</p><p className="text-sm text-muted mt-1">{t}</p></div>)}
     </div>
+    <div className="mt-6"><PushSettingsCard seller /></div>
     <h2 className="mt-8 mb-3 text-lg font-bold">Latest orders</h2>
     {orders.length === 0 ? <p className="text-muted text-sm">No orders yet. Share your storefront link to get discovered.</p>
       : <div className="space-y-2.5">{orders.map((o) => <Link key={o.id} href={`/orders/${o.id}`}

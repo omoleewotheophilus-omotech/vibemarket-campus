@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { CATEGORIES } from "@/lib/types";
+import { PushBanner } from "@/components/PushNotifications";
 
 /* ---------- PWA install: never auto-prompt. Capture the browser event and
    only offer installation from discreet menu/footer/profile items. ---------- */
@@ -231,6 +232,10 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
         </div>
       </div>
     )}
+
+    {user && !["/verify-email", "/login", "/register", "/profile"].includes(pathname) &&
+      !pathname.startsWith("/sell") &&
+      <PushBanner isSeller={user.role === "seller"} />}
 
     <main className="min-h-[70vh] pb-20 sm:pb-0">{children}</main>
 

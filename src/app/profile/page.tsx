@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/lib/client";
 import { EmptyState, ProductCard, productGrid } from "@/components/ui";
 import { InstallAppButton } from "@/components/Chrome";
+import { PushSettingsCard } from "@/components/PushNotifications";
 
 export default function Profile() {
   const router = useRouter();
@@ -85,6 +86,8 @@ export default function Profile() {
           onClick={async () => { await api("/api/auth/logout", { method: "POST", body: "{}" }); router.push("/"); router.refresh(); }}>Log out</button>
       </div>
     </form>
+
+    <PushSettingsCard seller={user.role === "seller"} />
 
     <section className="rounded-lg border border-line bg-white p-6">
       <h2 className="text-lg font-bold text-ink">VibeMarket app</h2>

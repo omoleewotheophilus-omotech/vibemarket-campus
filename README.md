@@ -46,6 +46,8 @@ npm run dev
 | `SMTP_HOST/PORT/USER/PASS/FROM` | Optional. Enables transactional email: 6-digit email-verification codes on registration + password-reset links. **Dormant until set:** without SMTP, no codes are sent and verification enforcement (gating store creation, product listing/editing, starting conversations, placing orders) stays OFF; the admin overview warns about this. The moment the SMTP vars exist, sending + gating turn on automatically. Accounts created before verification existed are grandfathered as verified. Gmail example: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER=<gmail>`, `SMTP_PASS=<Google app password>`, `SMTP_FROM=VibeMarket <gmail>`. Enter the app password only in Vercel/Google — never commit it or paste it in chat. |
 | `MAIL_OUTBOX_FILE` | Local/test only: capture outgoing mail as JSON lines at this path instead of sending (used by E2E to read verification codes). Ignored in production. |
 | `APP_URL` | Optional. Base URL used in reset emails. |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push notifications (VAPID). Generate one key pair, set all three in Vercel Production env (`VAPID_SUBJECT=mailto:officialvibemarket@gmail.com`). Public key is browser-safe; private key stays secret. Dormant until set. Users enable per device from the banner, profile, or seller dashboard; iOS requires the installed home-screen app (16.4+). |
+| `PUSH_OUTBOX_FILE` | Local/test only: capture push payloads as JSON lines instead of sending (E2E dispatch assertions). |
 
 ## Tests
 ```bash
@@ -54,7 +56,7 @@ DATA_FILE=/tmp/vm-test.json AUTH_SECRET=test npm start &  # then:
 BASE_URL=http://localhost:3000 npm run test:e2e
 ```
 The E2E script exercises seller/buyer registration, store + product creation,
-discovery, saving, ordering (incl. idempotency), buyer-initiated chat
+discovery, saving, ordering (incl. idempotency), buyer-initiated chat, web-push subscription CRUD/auth isolation + dispatch
 (seller-initiated chat is rejected), payment screenshot upload → seller
 confirmation, fulfilment → completion, notifications, authorization checks
 (other users cannot read orders/threads/proofs), and campus filtering.

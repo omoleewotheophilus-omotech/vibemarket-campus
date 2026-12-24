@@ -76,12 +76,17 @@ export interface Message { id:string; conversationId:string; senderId:string; te
 export interface AuditEntry { id:string; actorId:string; actorName:string; actorRole:string;
   action:string; targetType:string; targetId:string; reason?:string; createdAt:string }
 export interface ProductView { id:string; productId:string; userId?:string; createdAt:string }
+/** Web Push subscription for one browser/device of a user. */
+export interface PushSubscriptionRecord { id:string; userId:string; endpoint:string;
+  keys:{ p256dh:string; auth:string }; userAgent?:string;
+  createdAt:string; updatedAt:string }
 
 export interface DB {
   users:User[]; campuses:Campus[]; stores:Store[]; products:Product[]; orders:Order[];
   notifications:Notification[]; savedProducts:SavedProduct[]; reports:Report[];
   verificationSubmissions:VerificationSubmission[]; reviews:Review[]; productViews:ProductView[];
   conversations:Conversation[]; messages:Message[]; auditLog:AuditEntry[];
+  pushSubscriptions:PushSubscriptionRecord[];
   settings:{ adminClaimUsed?:boolean };
 }
 
@@ -103,7 +108,7 @@ export const LAGOS_CAMPUSES: Campus[] = [
 export const seedDB = (): DB => ({
   stores:[], products:[], orders:[], notifications:[], savedProducts:[],
   reports:[], verificationSubmissions:[], reviews:[], productViews:[], conversations:[], messages:[],
-  auditLog:[], settings:{},
+  auditLog:[], pushSubscriptions:[], settings:{},
   // Aira (Sub Admin) seed account: password stored only as scrypt hash; nobody logs in with it directly.
   users:[{ id:"aira-sub-admin", name:"Aira (Sub Admin)", email:"aira@vibemarket.local",
     passwordHash:"scrypt:19093dcf4e24ed53458d45b43d8f02be:2f997dde2e101ba54db01a321f892b644cebe0c2539fdffd86dbd541630fb6c2d34d80a08fb25ad1200241a9d574a7d49071cc625ea3e385034ebf2014bed350", role:"buyer", adminRole:"sub_admin", campusId:"lasustech", emailVerified:true,
