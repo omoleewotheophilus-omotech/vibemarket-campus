@@ -60,7 +60,12 @@ export async function currentUser(): Promise<User | null> {
   return db.users.find((u) => u.id === uid) || null;
 }
 
+/** Grandfathering: accounts created before email verification have
+ *  emailVerified === undefined and count as verified. */
+export const isEmailVerified = (u: User) => u.emailVerified !== false;
+
 export const publicUser = (u: User) => ({
   id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || "",
   avatarUrl: u.avatarUrl || "", campusId: u.campusId, createdAt: u.createdAt, adminRole: u.adminRole || null,
+  emailVerified: isEmailVerified(u),
 });

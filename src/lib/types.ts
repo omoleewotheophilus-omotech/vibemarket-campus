@@ -35,7 +35,13 @@ export const FULL_ADMIN_EMAIL = "omoleewotheophilus@gmail.com";
 export interface User { id:string; name:string; email:string; passwordHash:string; role:Role;
   adminRole?:AdminRole; isSuspended?:boolean; suspensionReason?:string; warnings?:number;
   phone?:string; avatarUrl?:string; campusId:string; createdAt:string;
-  resetTokenHash?:string; resetTokenExpiry?:string; }
+  resetTokenHash?:string; resetTokenExpiry?:string;
+  /** Email verification. Undefined = account created before this feature =
+   *  grandfathered as verified (never lock existing users out). Only new
+   *  registrations are explicitly set to false until they enter the code. */
+  emailVerified?:boolean;
+  verifyCodeHash?:string; verifyCodeExpiry?:string;
+  verifyCodeAttempts?:number; verifyCodeLastSentAt?:string; }
 export interface Campus { id:string; name:string; shortName:string; city:string; isDefault?:boolean }
 export interface Store { id:string; ownerId:string; name:string; slug:string; description:string;
   category:string; campusId:string; logoUrl?:string; coverUrl?:string;
@@ -100,7 +106,7 @@ export const seedDB = (): DB => ({
   auditLog:[], settings:{},
   // Aira (Sub Admin) seed account: password stored only as scrypt hash; nobody logs in with it directly.
   users:[{ id:"aira-sub-admin", name:"Aira (Sub Admin)", email:"aira@vibemarket.local",
-    passwordHash:"scrypt:19093dcf4e24ed53458d45b43d8f02be:2f997dde2e101ba54db01a321f892b644cebe0c2539fdffd86dbd541630fb6c2d34d80a08fb25ad1200241a9d574a7d49071cc625ea3e385034ebf2014bed350", role:"buyer", adminRole:"sub_admin", campusId:"lasustech",
+    passwordHash:"scrypt:19093dcf4e24ed53458d45b43d8f02be:2f997dde2e101ba54db01a321f892b644cebe0c2539fdffd86dbd541630fb6c2d34d80a08fb25ad1200241a9d574a7d49071cc625ea3e385034ebf2014bed350", role:"buyer", adminRole:"sub_admin", campusId:"lasustech", emailVerified:true,
     createdAt:"2026-12-23T00:00:00.000Z" }],
   campuses: LAGOS_CAMPUSES,
 });

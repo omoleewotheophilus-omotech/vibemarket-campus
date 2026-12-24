@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { mutate, readDB } from "@/lib/db";
-import { createSession, currentUser, destroySession, hashPassword, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
+import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
+import { passwordResetEmail, sendMail, smtpConfigured, verificationEmail } from "@/lib/mail";
 import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 const now = () => new Date().toISOString();
-const err = (msg: string, status = 400) => NextResponse.json({ error: msg }, { status });
+const err = (msg: string, status = 400, extra: Record<string, unknown> = {}) =>
+  NextResponse.json({ error: msg, ...extra }, { status });
 const ok = (data: unknown, status = 200) => NextResponse.json(data, { status });
 
 const MAX_IMAGE_CHARS = 600_000; // ~450KB binary per image after client compression
@@ -21,6 +23,33 @@ function validImages(images: unknown, max = 6): string[] | null {
 }
 const str = (v: unknown, max = 2000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+/* ---------- email verification ----------
+ * Dormant until SMTP env vars exist: no gating, no pretending codes were
+ * sent. Once SMTP is configured, sending + gating switch on automatically.
+ * Existing accounts (emailVerified undefined) are grandfathered verified. */
+const VERIFY_TTL_MS = 15 * 60_000;
+const VERIFY_RESEND_COOLDOWN_MS = 60_000;
+const VERIFY_MAX_ATTEMPTS = 5;
+const verifyCodeHash = (userId: string, code: string) => sha256(`${userId}:${code}`);
+function issueVerifyCode(u: DB["users"][number]): string {
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+  u.verifyCodeHash = verifyCodeHash(u.id, code);
+  u.verifyCodeExpiry = new Date(Date.now() + VERIFY_TTL_MS).toISOString();
+  u.verifyCodeAttempts = 0;
+  u.verifyCodeLastSentAt = now();
+  return code;
+}
+async function sendVerifyCode(u: { email: string; name: string }, code: string) {
+  try { return await sendMail({ to: u.email, ...verificationEmail(code, u.name) }); }
+  catch { return { sent: false, configured: smtpConfigured() }; }
+}
+/** 403 response when the action needs a verified email, else null. */
+function requireVerifiedEmail(user: DB["users"][number], action: string) {
+  if (!smtpConfigured() || isEmailVerified(user)) return null;
+  return err(`Verify your email first to ${action}. We sent a 6-digit code to ${user.email}.`,
+    403, { code: "email_unverified" });
+}
 
 function notify(db: DB, userId: string, title: string, message: string, link?: string) {
   db.notifications.push({ id: newId(), userId, title, message, link, isRead: false, createdAt: now() });
@@ -50,6 +79,10 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     if (route === "bootstrap" && method === "GET") {
       const db = await readDB();
       return ok({ user: user ? publicUser(user) : null, campuses: db.campuses, categories: CATEGORIES,
+        emailVerification: { configured: smtpConfigured(),
+          verified: user ? isEmailVerified(user) : null,
+          required: !!user && smtpConfigured() && !isEmailVerified(user),
+          lastSentAt: user?.verifyCodeLastSentAt || null },
         unread: user ? db.notifications.filter((n) => n.userId === user.id && !n.isRead).length : 0,
         hasStore: user ? db.stores.some((s) => s.ownerId === user.id) : false,
         unreadMessages: user ? db.messages.filter((m) => !m.isRead && m.senderId !== user.id &&
@@ -139,12 +172,16 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
       const created = await mutate((db) => {
         if (db.users.some((u) => u.email === email)) return null;
         const u = { id: newId(), name, email, passwordHash: hashPassword(password), role,
-          phone: str(body.phone, 40), campusId: db.campuses.some((c) => c.id === body.campusId) ? body.campusId : "lasustech", createdAt: now() } as DB["users"][number];
-        db.users.push(u); return u;
+          phone: str(body.phone, 40), campusId: db.campuses.some((c) => c.id === body.campusId) ? body.campusId : "lasustech",
+          createdAt: now(), emailVerified: false } as DB["users"][number];
+        const code = issueVerifyCode(u);
+        db.users.push(u); return { user: u, code };
       });
       if (!created) return err("An account with this email already exists. Try logging in.", 409);
-      await createSession(created.id);
-      return ok({ user: publicUser(created) }, 201);
+      await createSession(created.user.id);
+      const mail = await sendVerifyCode(created.user, created.code);
+      return ok({ user: publicUser(created.user),
+        emailVerification: { configured: mail.configured, sent: mail.sent, required: smtpConfigured() } }, 201);
     }
     if (route === "auth/login" && method === "POST") {
       const db = await readDB();
@@ -164,16 +201,10 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
         u.resetTokenHash = sha256(token); u.resetTokenExpiry = new Date(Date.now() + 3600_000).toISOString();
         return true;
       });
-      if (found && process.env.SMTP_HOST) {
+      if (found) {
         try {
-          const nodemailer = (await import("nodemailer")).default;
-          const transport = nodemailer.createTransport({ host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT || 587), secure: Number(process.env.SMTP_PORT) === 465,
-            auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined });
           const origin = process.env.APP_URL || url.origin;
-          await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: email,
-            subject: "Reset your VibeMarket password",
-            text: `Reset your password within 1 hour: ${origin}/reset-password?token=${token}` });
+          await sendMail({ to: email, ...passwordResetEmail(`${origin}/reset-password?token=${token}`) });
         } catch { /* never leak details */ }
       }
       // Always the same response; token is only ever sent by email (SMTP env required).
@@ -197,7 +228,63 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     if (!user) return err("Please log in first.", 401);
     if (user.isSuspended && route !== "auth/logout") return err("This account has been suspended.", 403);
 
-    if (route === "me" && method === "GET") return ok({ user: publicUser(user) });
+    // ---------- email verification (logged in) ----------
+    if (route === "auth/verify-email" && method === "POST") {
+      if (isEmailVerified(user)) return ok({ ok: true, alreadyVerified: true, user: publicUser(user) });
+      const code = str(body.code, 10).replace(/\s/g, "");
+      if (!/^\d{6}$/.test(code)) return err("Enter the 6-digit code we sent to your email.");
+      const result = await mutate((db) => {
+        const u = db.users.find((x) => x.id === user.id)!;
+        if (isEmailVerified(u)) return { ok: true as const, user: u };
+        if (!u.verifyCodeHash) return { error: "No active code. Tap “Resend code” to get a new one.", status: 400 };
+        if (!u.verifyCodeExpiry || u.verifyCodeExpiry <= now()) {
+          u.verifyCodeHash = undefined;
+          return { error: "That code has expired. Tap “Resend code” to get a new one.", status: 400 };
+        }
+        const given = verifyCodeHash(u.id, code);
+        const match = given.length === u.verifyCodeHash.length &&
+          crypto.timingSafeEqual(Buffer.from(given), Buffer.from(u.verifyCodeHash));
+        if (!match) {
+          u.verifyCodeAttempts = (u.verifyCodeAttempts || 0) + 1;
+          if (u.verifyCodeAttempts >= VERIFY_MAX_ATTEMPTS) {
+            u.verifyCodeHash = undefined; u.verifyCodeExpiry = undefined;
+            return { error: "Too many incorrect attempts. That code is no longer valid — tap “Resend code” for a new one.", status: 400 };
+          }
+          const left = VERIFY_MAX_ATTEMPTS - u.verifyCodeAttempts;
+          return { error: `Incorrect code. ${left} attempt${left === 1 ? "" : "s"} left.`, status: 400 };
+        }
+        u.emailVerified = true;
+        u.verifyCodeHash = undefined; u.verifyCodeExpiry = undefined;
+        u.verifyCodeAttempts = 0; u.verifyCodeLastSentAt = undefined;
+        return { ok: true as const, user: u };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok({ ok: true, user: publicUser(result.user) });
+    }
+    if (route === "auth/resend-verification" && method === "POST") {
+      if (isEmailVerified(user)) return ok({ ok: true, alreadyVerified: true });
+      if (!smtpConfigured() && process.env.NODE_ENV === "production")
+        return ok({ ok: false, configured: false,
+          message: "Email sending is not configured yet, so verification is not active. You can keep using VibeMarket." });
+      const lastSent = user.verifyCodeLastSentAt ? Date.parse(user.verifyCodeLastSentAt) : 0;
+      const waitMs = lastSent + VERIFY_RESEND_COOLDOWN_MS - Date.now();
+      if (waitMs > 0)
+        return err(`Please wait ${Math.ceil(waitMs / 1000)} seconds before requesting another code.`,
+          429, { retryAfterSeconds: Math.ceil(waitMs / 1000) });
+      const issued = await mutate((db) => {
+        const u = db.users.find((x) => x.id === user.id)!;
+        return { user: { email: u.email, name: u.name }, code: issueVerifyCode(u) };
+      });
+      const mail = await sendVerifyCode(issued.user, issued.code);
+      if (!mail.sent) return err("We could not send the email just now. Please try again in a few minutes.", 502);
+      return ok({ ok: true, configured: mail.configured, sent: true,
+        message: `A new 6-digit code was sent to ${user.email}.` });
+    }
+
+    if (route === "me" && method === "GET") return ok({ user: publicUser(user),
+      emailVerification: { configured: smtpConfigured(), verified: isEmailVerified(user),
+        required: smtpConfigured() && !isEmailVerified(user),
+        lastSentAt: user.verifyCodeLastSentAt || null } });
     if (route === "me" && method === "PATCH") {
       const avatar = body.avatarUrl === undefined ? undefined : validImages([body.avatarUrl], 1);
       if (body.avatarUrl && (!avatar || !avatar.length)) return err("Profile picture is too large. Try a smaller image.");
@@ -252,6 +339,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     }
     if (route === "stores" && method === "POST") {
       if (user.role !== "seller") return err("Activate seller mode first.", 403);
+      const gate = requireVerifiedEmail(user, "create your store"); if (gate) return gate;
       const name = str(body.name, 120);
       if (!name) return err("Store name is required.");
       const logo = validImages(body.logoUrl ? [body.logoUrl] : [], 1);
@@ -308,6 +396,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     };
     if (route === "products" && method === "POST") {
       if (user.role !== "seller") return err("Only sellers can list products.", 403);
+      const gate = requireVerifiedEmail(user, "list products"); if (gate) return gate;
       const input = productInput();
       if ("error" in input) return err(input.error as string);
       const result = await mutate((db) => {
@@ -326,6 +415,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
     }
     if (parts[0] === "products" && parts.length === 2 && (method === "PATCH" || method === "DELETE")) {
       if (method === "PATCH") {
+        const gate = requireVerifiedEmail(user, "edit products"); if (gate) return gate;
         const input = productInput();
         if ("error" in input) return err(input.error as string);
         const result = await mutate((db) => {
@@ -370,6 +460,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
 
     // ---------- orders ----------
     if (route === "orders" && method === "POST") {
+      const gate = requireVerifiedEmail(user, "place orders"); if (gate) return gate;
       const quantity = Number(body.quantity);
       const idempotencyKey = str(body.idempotencyKey, 100);
       if (!idempotencyKey) return err("Missing idempotency key.");
@@ -499,6 +590,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
 
     // ---------- in-app messaging (buyer initiates; seller only replies) ----------
     if (route === "conversations" && method === "POST") {
+      const gate = requireVerifiedEmail(user, "message sellers"); if (gate) return gate;
       // Seller cannot initiate: creator must not be the store owner, and a seller
       // account may only start a chat as a buyer of someone else's product/store.
       const result = await mutate((db) => {
@@ -618,7 +710,9 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
           stores: db.stores.length, products: db.products.length, orders: db.orders.length, ordersByStatus: byStatus,
           openReports: db.reports.filter((r) => r.status === "open").length,
           pendingVerification: db.verificationSubmissions.filter((v) => v.status === "pending").length,
-          conversations: db.conversations.length }, adminRole: user.adminRole });
+          conversations: db.conversations.length,
+          unverifiedUsers: db.users.filter((u) => !isEmailVerified(u)).length },
+          adminRole: user.adminRole, emailSendingConfigured: smtpConfigured() });
       }
       if (route === "admin/reports" && method === "GET") {
         const db = await readDB();
@@ -651,6 +745,7 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
       if (route === "admin/users" && method === "GET") {
         const db = await readDB();
         return ok({ users: db.users.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role,
+          emailVerified: isEmailVerified(u),
           adminRole: u.adminRole || null, isSuspended: !!u.isSuspended, warnings: u.warnings || 0,
           campusId: u.campusId, createdAt: u.createdAt,
           storeName: db.stores.find((s) => s.ownerId === u.id)?.name || "" })) });

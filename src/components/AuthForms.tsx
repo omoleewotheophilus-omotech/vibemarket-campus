@@ -25,7 +25,7 @@ function RegisterInner() {
   return <Shell title="Create your account" sub="Join VibeMarket — your campus marketplace across Lagos.">
     <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
       try { await api("/api/auth/register", { method: "POST", body: JSON.stringify({ ...form, role }) });
-        router.push(role === "seller" ? "/sell/store" : "/explore"); router.refresh();
+        router.push(`/verify-email?next=${encodeURIComponent(role === "seller" ? "/sell/store" : "/explore")}`); router.refresh();
       } catch (err: any) { setError(err.message); setBusy(false); } }}>
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Account type">
         {([["buyer", "Buyer", "Shop & order"], ["seller", "Seller", "Open a storefront"]] as const).map(([r, t, d]) =>
@@ -103,3 +103,81 @@ function ResetInner() {
   </Shell>;
 }
 export const ResetForm = () => <Suspense><ResetInner /></Suspense>;
+
+function VerifyEmailInner() {
+  const router = useRouter(); const params = useSearchParams();
+  const next = params.get("next") || "/explore";
+  const [state, setState] = useState<any>(null); // bootstrap payload
+  const [code, setCode] = useState("");
+  const [error, setError] = useState(""); const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => { api("/api/bootstrap").then((d) => {
+    setState(d);
+    const last = d.emailVerification?.lastSentAt ? Date.parse(d.emailVerification.lastSentAt) : 0;
+    if (last) setCooldown(Math.max(0, Math.ceil((last + 60_000 - Date.now()) / 1000)));
+  }).catch(() => setState({ user: null })); }, []);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(t);
+  }, [cooldown > 0]);
+
+  if (!state) return <Shell title="Verify your email"><p className="text-[15px] text-muted">Loading…</p></Shell>;
+  const user = state.user;
+  const configured = state.emailVerification?.configured;
+
+  if (!user) return <Shell title="Verify your email" sub="Log in first, then enter the 6-digit code we sent to your email.">
+    <Link href="/login?next=/verify-email" className={btnPrimary + " w-full py-3"}>Log in</Link>
+  </Shell>;
+
+  if (done || user.emailVerified) return <Shell title="Email verified" sub={`${user.email} is verified. You can now shop, message sellers and sell on VibeMarket.`}>
+    <div className="space-y-4">
+      <p className="rounded-lg bg-green-50 px-4 py-3 text-sm font-medium text-green-800">Your email address has been verified.</p>
+      <button className={btnPrimary + " w-full py-3"} onClick={() => { router.push(next); router.refresh(); }}>Continue</button>
+    </div>
+  </Shell>;
+
+  if (!configured) return <Shell title="Verify your email" sub={`Account created for ${user.email}.`}>
+    <div className="space-y-4">
+      <p className="rounded-lg bg-brand-50 px-4 py-3 text-sm leading-relaxed text-brand-900">
+        Email verification will activate once email sending is configured on VibeMarket.
+        Until then, no code is needed and you can keep using your account normally.
+      </p>
+      <button className={btnPrimary + " w-full py-3"} onClick={() => { router.push(next); router.refresh(); }}>Continue to VibeMarket</button>
+    </div>
+  </Shell>;
+
+  return <Shell title="Verify your email" sub={`We sent a 6-digit code to ${user.email}. Enter it below — it expires in 15 minutes.`}>
+    <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError(""); setMsg("");
+      try { await api("/api/auth/verify-email", { method: "POST", body: JSON.stringify({ code }) });
+        setDone(true); router.refresh();
+      } catch (err: any) { setError(err.message); } setBusy(false); }}>
+      <div>
+        <label className={labelCls} htmlFor="verify-code">Verification code</label>
+        <input id="verify-code" className={inputCls + " h-14 text-center text-[26px] font-bold tracking-[10px]"}
+          inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} required
+          placeholder="000000" value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+      </div>
+      <Err e={error} />
+      {msg && <p className="rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-900">{msg}</p>}
+      <button disabled={busy || code.length !== 6} className={btnPrimary + " w-full py-3"}>
+        {busy ? "Verifying…" : "Verify email"}</button>
+      <p className="text-center text-sm text-gray-600">
+        Didn’t get the code?{" "}
+        <button type="button" disabled={cooldown > 0}
+          className="font-semibold text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
+          onClick={async () => { setError(""); setMsg("");
+            try { const d = await api("/api/auth/resend-verification", { method: "POST", body: "{}" });
+              setMsg(d.message || "A new code was sent."); setCooldown(60);
+            } catch (err: any) { setError(err.message); } }}>
+          {cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}
+        </button>
+      </p>
+      <p className="text-center text-[13px] text-muted">Check your spam folder if the email does not arrive within a few minutes.</p>
+    </form>
+  </Shell>;
+}
+export const VerifyEmailForm = () => <Suspense><VerifyEmailInner /></Suspense>;

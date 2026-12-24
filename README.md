@@ -43,7 +43,8 @@ npm run dev
 | `AUTH_SECRET` | Required in production. Signs session cookies. Never commit it. |
 | `BLOB_READ_WRITE_TOKEN` | Production data store (private Vercel Blob). Set by connecting the Blob store. |
 | `DATA_FILE` | Local/test only: path to JSON data file. Overrides Blob when set. |
-| `SMTP_HOST/PORT/USER/PASS/FROM` | Optional. Enables password-reset emails. Without SMTP, reset tokens are generated but **cannot be delivered**, so password reset by email will not work until SMTP is configured. Tokens are never exposed via the API. |
+| `SMTP_HOST/PORT/USER/PASS/FROM` | Optional. Enables transactional email: 6-digit email-verification codes on registration + password-reset links. **Dormant until set:** without SMTP, no codes are sent and verification enforcement (gating store creation, product listing/editing, starting conversations, placing orders) stays OFF; the admin overview warns about this. The moment the SMTP vars exist, sending + gating turn on automatically. Accounts created before verification existed are grandfathered as verified. Gmail example: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER=<gmail>`, `SMTP_PASS=<Google app password>`, `SMTP_FROM=VibeMarket <gmail>`. Enter the app password only in Vercel/Google — never commit it or paste it in chat. |
+| `MAIL_OUTBOX_FILE` | Local/test only: capture outgoing mail as JSON lines at this path instead of sending (used by E2E to read verification codes). Ignored in production. |
 | `APP_URL` | Optional. Base URL used in reset emails. |
 
 ## Tests
@@ -67,7 +68,7 @@ confirmation, fulfilment → completion, notifications, authorization checks
   images to Blob storage with URLs instead of data URLs.
 - **Data-URL images:** capped (~450KB each after compression, max 6/product)
   to keep the JSON document manageable.
-- **Password reset** needs SMTP env vars (above).
+- **Email verification + password reset** need SMTP env vars (above). Until then verification is dormant: nobody is gated and no codes are sent.
 - **Verification:** submissions are stored privately as `pending`; there is
   deliberately no admin account/approval UI yet, so no verified badges are
   shown until a genuine review process exists.

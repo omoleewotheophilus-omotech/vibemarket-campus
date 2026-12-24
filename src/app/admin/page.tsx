@@ -22,7 +22,8 @@ export default function Admin() {
         api("/api/admin/reports"), api("/api/admin/users"), api("/api/admin/listings"),
         api("/api/admin/stores"), api("/api/admin/verification"), api("/api/admin/orders"), api("/api/admin/audit"),
       ]);
-      setData({ stats: stats.stats, reports: reports.reports, users: users.users, listings: listings.products,
+      setData({ stats: stats.stats, emailSendingConfigured: stats.emailSendingConfigured,
+        reports: reports.reports, users: users.users, listings: listings.products,
         stores: stores.stores, verification: verification.submissions, orders: orders.orders, audit: audit.auditLog });
     } catch { setDenied(true); }
   }, []);
@@ -54,7 +55,16 @@ export default function Admin() {
         className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${tab === t ? "bg-brand-600 text-white" : "border border-brand-200 bg-white text-brand-700"}`}>{t}</button>)}
     </nav>
 
-    {tab === "Overview" && <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    {tab === "Overview" && isFull && data.emailSendingConfigured === false && (
+      <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900" role="alert">
+        <strong>Email sending not configured — verification enforcement is off.</strong>{" "}
+        New users are not being asked to verify their email, and password-reset emails cannot be sent.
+        Add the SMTP environment variables in the Vercel dashboard (SMTP_HOST, SMTP_PORT, SMTP_USER,
+        SMTP_PASS, SMTP_FROM) and redeploy to switch email verification on automatically.
+      </div>
+    )}
+
+    {tab === "Overview" && <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
       {[["Users", s.users], ["Sellers", s.sellers], ["Stores", s.stores], ["Products", s.products],
         ["Orders", s.orders], ["Open reports", s.openReports], ["Verification pending", s.pendingVerification],
         ["Conversations", s.conversations]].map(([t, v]) =>
@@ -89,6 +99,9 @@ export default function Admin() {
       {(data.users || []).map((u: any) => <div key={u.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
         <p className="font-bold">{u.name} <span className="font-medium text-muted text-sm">{u.email}</span>
           {u.adminRole && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">{u.adminRole}</span>}
+          {u.emailVerified
+            ? <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">Email verified</span>
+            : <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Email not verified</span>}
           {u.isSuspended && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">Suspended</span>}</p>
         <p className="text-[13px] text-muted mt-0.5">{u.role}{u.storeName ? ` · ${u.storeName}` : ""} · {u.campusId} · warnings: {u.warnings}</p>
         <div className="mt-3 flex flex-wrap gap-2">

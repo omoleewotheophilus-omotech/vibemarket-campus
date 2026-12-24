@@ -223,6 +223,15 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
       </div>
     </header>
 
+    {user && me?.emailVerification?.required && pathname !== "/verify-email" && (
+      <div className="border-b border-amber-200 bg-amber-50">
+        <div className="mx-auto flex max-w-site flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2.5 text-center text-sm text-amber-900 lg:px-8">
+          <span>Verify your email to message sellers, place orders and sell on VibeMarket.</span>
+          <Link href="/verify-email" className="font-bold text-brand-700 hover:underline">Verify your email</Link>
+        </div>
+      </div>
+    )}
+
     <main className="min-h-[70vh] pb-20 sm:pb-0">{children}</main>
 
     <footer className="border-t border-line bg-white pb-14 sm:pb-0">
