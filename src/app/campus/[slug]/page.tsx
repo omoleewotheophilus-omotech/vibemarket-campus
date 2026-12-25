@@ -8,6 +8,7 @@ import { breadcrumbJsonLd, campusBySlug, campusFaqs, faqJsonLd } from "@/lib/con
 import { publicSellerResponse, reliability, reviewSummary, visibleReviews } from "@/lib/trust";
 import { Breadcrumbs, FaqList, pageWrap, h1Cls, h2Cls, leadCls } from "@/components/content";
 import { EmptyState, ProductCard, StoreCard, productGrid } from "@/components/ui";
+import { isFoundingStore } from "@/lib/growth";
 import JsonLd from "@/components/JsonLd";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export default async function CampusPage({ params }: { params: Promise<{ slug: s
     const summary = store ? reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))) : null;
     return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
       storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
+      storeFounding: store ? isFoundingStore(db, store) : false, storeFeatured: !!store?.featured,
       storeRating: summary?.rating ?? null, storeReviewCount: summary?.total ?? 0,
       storeReliability: store ? reliability(db, store.ownerId) : null };
   };
@@ -47,8 +49,14 @@ export default async function CampusPage({ params }: { params: Promise<{ slug: s
     .filter((s) => s.campusId === campus.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 12)
-    .map((s) => ({ ...s, response: publicSellerResponse(db, s),
-      productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length }));
+    .map((s) => { const summary = reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === s.id)));
+      return { ...s, founding: isFoundingStore(db, s), featured: !!s.featured,
+        rating: summary.rating, reviewCount: summary.total, reliability: reliability(db, s.ownerId),
+        response: publicSellerResponse(db, s),
+        productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length }; });
+  const featuredStores = stores.filter((s) => s.featured);
+  const featuredIds = new Set(featuredStores.map((s) => s.id));
+  const featuredProducts = products.filter((p) => featuredIds.has(p.storeId));
   const faqs = campusFaqs(campus);
   const sellCta = (
     <Link href="/register?role=seller" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white transition hover:bg-brand-700">
@@ -92,6 +100,17 @@ export default async function CampusPage({ params }: { params: Promise<{ slug: s
           </Link>
         ))}
       </p>
+
+      {(featuredStores.length > 0 || featuredProducts.length > 0) && (
+        <section className="mt-10">
+          <h2 className={h2Cls}>Featured at {campus.shortName}</h2>
+          {featuredProducts.length > 0 && (
+            <div className={`mt-4 ${productGrid}`}>{featuredProducts.map((p) => <ProductCard key={p.id} p={p} />)}</div>)}
+          {featuredStores.length > 0 && (
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
+              {featuredStores.map((s) => <StoreCard key={s.id} s={s} />)}</div>)}
+        </section>
+      )}
 
       <section className="mt-10">
         <h2 className={h2Cls}>Latest listings at {campus.shortName}</h2>

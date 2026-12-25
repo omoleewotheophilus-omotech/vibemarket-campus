@@ -2,7 +2,8 @@ import Link from "next/link";
 import { readDB } from "@/lib/db";
 import { CATEGORIES } from "@/lib/types";
 import { EmptyState, ProductCard, Section, StoreCard, productGrid } from "@/components/ui";
-import { publicSellerResponse, visibleReviews } from "@/lib/trust";
+import { publicSellerResponse, reliability, reviewSummary, visibleReviews } from "@/lib/trust";
+import { foundingSummary, isFoundingStore } from "@/lib/growth";
 import HeroSearch from "@/components/HeroSearch";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, SITE_DESCRIPTION, abs } from "@/lib/seo";
@@ -33,6 +34,7 @@ export default async function Home() {
     const reviews = visibleReviews(db, db.reviews.filter((r) => r.productId === p.id));
     return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
       storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
+      storeFounding: store ? isFoundingStore(db, store) : false, storeFeatured: !!store?.featured,
       reviewCount: reviews.length,
       rating: reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null };
   };
@@ -41,8 +43,20 @@ export default async function Home() {
   const popular = [...avail].sort((a, b) =>
     (b.views + db.savedProducts.filter((s) => s.productId === b.id).length * 3) -
     (a.views + db.savedProducts.filter((s) => s.productId === a.id).length * 3)).slice(0, 8);
-  const stores = [...db.stores].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8)
-    .map((s) => ({ ...s, response: publicSellerResponse(db, s), productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length }));
+  const enrichStoreCard = (s: (typeof db.stores)[number]) => {
+    const summary = reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === s.id)));
+    return { ...s, founding: isFoundingStore(db, s), featured: !!s.featured,
+      rating: summary.rating, reviewCount: summary.total, reliability: reliability(db, s.ownerId),
+      response: publicSellerResponse(db, s),
+      productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length };
+  };
+  const stores = [...db.stores].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8).map(enrichStoreCard);
+  const featuredStores = db.stores.filter((s) => s.featured)
+    .sort((a, b) => (b.featuredAt || "").localeCompare(a.featuredAt || "")).slice(0, 8).map(enrichStoreCard);
+  const featuredIds = new Set(featuredStores.map((s) => s.id));
+  const featuredProducts = [...avail].filter((p) => featuredIds.has(p.storeId))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
+  const founding = foundingSummary(db);
   const sellCta = <Link href="/register?role=seller" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white transition hover:bg-brand-700">Open your storefront</Link>;
   const popularSearches = ["Sneakers", "iPhone", "Jollof", "Textbooks", "Skincare", "Haircut"];
 
@@ -121,6 +135,17 @@ export default async function Home() {
         })}
       </div>
     </Section>
+
+    {(featuredStores.length > 0 || featuredProducts.length > 0) && <>
+      {featuredProducts.length > 0 && <Section title="Featured products" href="/explore">
+        <div className={productGrid}>{featuredProducts.map((p) => <ProductCard key={p.id} p={enrich(p)} />)}</div>
+      </Section>}
+      {featuredStores.length > 0 && <Section title="Featured stores" href="/stores">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
+          {featuredStores.map((s) => <StoreCard key={s.id} s={s} />)}</div>
+        <p className="mt-3 text-[13px] text-muted">Featured stores are chosen by VibeMarket. Founding Sellers — the first {founding.limit} stores on the platform — carry the Founding Seller badge.</p>
+      </Section>}
+    </>}
 
     <Section title="Recently added" href="/explore">
       {recent.length ? <div className={productGrid}>{recent.map((p) => <ProductCard key={p.id} p={enrich(p)} />)}</div>

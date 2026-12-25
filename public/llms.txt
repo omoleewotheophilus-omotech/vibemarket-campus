@@ -13,6 +13,7 @@
 - Buying: browse without an account; a free account with verified email is required to message sellers, place orders, or sell
 - Payments: VibeMarket does not process payments, hold escrow, or charge commission. Pay on delivery is the default: agree a public campus meetup, inspect the item, pay the seller directly, and complete the order with a 4-digit handover code. Paying a seller before delivery with a payment screenshot is an optional, higher-risk method.
 - Messaging: buyers start conversations; sellers reply. Sellers cannot initiate conversations to buyers.
+- Founding Sellers: the first 50 stores created on VibeMarket carry a Founding Seller badge. Featured stores are chosen by VibeMarket admins and appear on the homepage and campus pages.
 - Reviews: two-way and blind after completed orders — buyer reviews seller, seller reviews buyer; neither sees the other's until both submit or 7 days pass. Verified-order reviews count double in store ratings; customer reviews via a seller's shareable review link count single and are labelled separately. Buyer ratings are seller-facing only, never public.
 - App: installable web app (PWA) with optional push notifications for orders and messages; no app-store download required
 - Contact: officialvibemarket@gmail.com

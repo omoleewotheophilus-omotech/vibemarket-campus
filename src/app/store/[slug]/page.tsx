@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { readDB } from "@/lib/db";
-import { EmptyState, ProductCard, RatingSummary, ReliabilityLine, ReportButton, ResponseLine, ReviewKindBadge, Stars, VerifiedBadge, productGrid } from "@/components/ui";
+import { EmptyState, ProductCard, RatingSummary, ReliabilityLine, ReportButton, ResponseLine, ReviewKindBadge, Stars, VerifiedBadge, FoundingBadge, FeaturedBadge, productGrid } from "@/components/ui";
+import { foundingRank, isFoundingStore } from "@/lib/growth";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
 import JsonLd from "@/components/JsonLd";
@@ -20,13 +21,15 @@ async function load(slug: string) {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((p) => { const rev = visibleReviews(db, db.reviews.filter((r) => r.productId === p.id));
       return { ...p, storeName: store.name, storeSlug: store.slug, storeLogoUrl: store.logoUrl || "", storeVerified: store.verified,
+        storeFounding: isFoundingStore(db, store), storeFeatured: !!store.featured,
         reviewCount: rev.length, rating: rev.length ? Math.round((rev.reduce((a, r) => a + r.rating, 0) / rev.length) * 10) / 10 : null }; });
   const reviews = visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((r) => ({ ...r, kind: r.kind || "verified_order" as const,
       buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer" }));
   const campus = db.campuses.find((c) => c.id === store.campusId);
-  return { store, products, reviews, campus,
+  return { store, products, reviews, campus, founding: isFoundingStore(db, store),
+    foundingRank: foundingRank(db, store.id),
     summary: reviewSummary(reviews), sellerReliability: reliability(db, store.ownerId),
     sellerResponse: publicSellerResponse(db, store) };
 }
@@ -49,7 +52,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
   const data = await load((await params).slug);
   if (!data) notFound();
-  const { store, products, reviews, campus, summary, sellerReliability, sellerResponse } = data;
+  const { store, products, reviews, campus, summary, sellerReliability, sellerResponse, founding, foundingRank: fRank } = data;
   const rating = summary.rating;
   return <div className="mx-auto max-w-site px-4 py-6">
     <JsonLd data={[
@@ -73,12 +76,13 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
         </div>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="vm-wrap flex flex-wrap items-center gap-2 text-[22px] font-bold sm:text-3xl">{store.name}{store.verified && <VerifiedBadge />}</h1>
+            <h1 className="vm-wrap flex flex-wrap items-center gap-2 text-[22px] font-bold sm:text-3xl">{store.name}{store.verified && <VerifiedBadge />}{founding && <FoundingBadge />}{store.featured && <FeaturedBadge />}</h1>
             <p className="text-muted mt-1">{store.category} · {campus?.shortName} — {campus?.city}
               {!store.isAvailable && <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[12px] font-semibold">Currently unavailable</span>}</p>
           </div>
           <ShareButton title={store.name} text={`Check out ${store.name} on VibeMarket`} />
         </div>
+        {founding && <p className="mt-2 text-[13px] text-amber-800">Founding Seller{fRank ? ` #${fRank}` : ""} — one of the first 50 stores on VibeMarket.</p>}
         <div className="mt-3"><RatingSummary rating={summary.rating} total={summary.total}
           verifiedCount={summary.verifiedCount} customerCount={summary.customerCount} /></div>
         <div className="mt-1"><ReliabilityLine r={sellerReliability} /></div>

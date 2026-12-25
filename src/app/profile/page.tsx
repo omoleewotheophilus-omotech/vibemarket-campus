@@ -7,6 +7,7 @@ import { BuyerRatingLine, EmptyState, ProductCard, Stars, productGrid } from "@/
 import { formatRelative } from "@/lib/time";
 import { InstallAppButton } from "@/components/Chrome";
 import { PushSettingsCard } from "@/components/PushNotifications";
+import OnboardingChecklist from "@/components/OnboardingChecklist";
 
 export default function Profile() {
   const router = useRouter();
@@ -14,6 +15,8 @@ export default function Profile() {
   const [campuses, setCampuses] = useState<any[]>([]);
   const [recent, setRecent] = useState<any[]>([]);
   const [buyerReviews, setBuyerReviews] = useState<any>(null);
+  const [onboarding, setOnboarding] = useState<any>(null);
+  const [digestOn, setDigestOn] = useState(true);
   const [form, setForm] = useState({ name: "", phone: "", campusId: "lasustech", avatarUrl: "" });
   const [pw, setPw] = useState({ current: "", next: "" });
   const [msg, setMsg] = useState(""); const [error, setError] = useState("");
@@ -23,6 +26,9 @@ export default function Profile() {
       setCampuses(d.campuses);
       if (!d.user) { router.push("/login?next=/profile"); return; }
       setMe(d); setForm({ name: d.user.name, phone: d.user.phone || "", campusId: d.user.campusId, avatarUrl: d.user.avatarUrl || "" });
+      setDigestOn(d.user.sellerDigest !== false);
+      if (d.user.role === "seller")
+        api("/api/seller/dashboard").then((sd) => setOnboarding(sd.onboarding)).catch(() => {});
     }).catch(() => router.push("/login"));
     api("/api/me/recently-viewed").then((d) => setRecent(d.products)).catch(() => {});
     api("/api/me/buyer-reviews").then(setBuyerReviews).catch(() => {});
@@ -47,6 +53,8 @@ export default function Profile() {
         ...(user.adminRole ? [["Admin panel", "/admin"]] : [])].map(([t, href]) =>
         <Link key={href} href={href} className="rounded-lg border border-line bg-white px-3 py-4 shadow-card hover:text-brand-700">{t}</Link>)}
     </nav>
+
+    {user.role === "seller" && onboarding && <OnboardingChecklist initial={onboarding} />}
 
     {user.role !== "seller" && <div id="sell" className="rounded-lg border border-line bg-[#f7f5fb] p-6 sm:flex sm:items-center sm:justify-between sm:gap-6">
       <div><h2 className="text-lg font-bold text-ink">Sell on VibeMarket</h2>
@@ -116,6 +124,18 @@ export default function Profile() {
           : <p className="mt-3 text-sm text-muted">No seller reviews yet. Complete an order and show up on time — good buyer reviews help sellers trust you faster.</p>}
       </> : <p className="mt-3 text-sm text-muted">Loading your buyer reviews…</p>}
     </section>
+
+    {user.role === "seller" && <section className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6">
+      <h2 className="text-lg font-bold">Weekly seller summary</h2>
+      <p className="mt-1 text-sm text-muted">Once a week we send your real numbers — product views, store visits,
+        messages, orders and new reviews — plus one tip to sell more. In-app, push and email.</p>
+      <button type="button" aria-pressed={digestOn}
+        className="mt-4 inline-flex min-h-[44px] items-center rounded-md border border-[#c5c6c9] bg-white px-5 py-2.5 font-semibold text-ink transition hover:border-ink"
+        onClick={async () => { const next = !digestOn; setDigestOn(next);
+          try { await api("/api/me", { method: "PATCH", body: JSON.stringify({ sellerDigest: next }) }); }
+          catch { setDigestOn(!next); } }}>
+        {digestOn ? "Weekly summary: On — tap to turn off" : "Weekly summary: Off — tap to turn on"}</button>
+    </section>}
 
     <PushSettingsCard seller={user.role === "seller"} />
 

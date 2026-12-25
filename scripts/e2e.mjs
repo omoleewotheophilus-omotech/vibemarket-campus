@@ -25,8 +25,9 @@ function client() {
     });
     const setCookie = res.headers.get("set-cookie");
     if (setCookie) cookie = setCookie.split(";")[0];
-    const data = await res.json().catch(() => ({}));
-    return { status: res.status, data };
+    const text = await res.text();
+    let data = {}; try { data = JSON.parse(text); } catch { /* CSV / plain text */ }
+    return { status: res.status, data, text, headers: res.headers };
   };
 }
 const stamp = Date.now();
@@ -658,6 +659,119 @@ if (CLAIM) {
     JSON.stringify(r.data.store?.response));
 }
 
+
+
+// --- onboarding checklist, founding/featured, digest, backup ---
+{
+  // checklist derives from real state (test seller: store + 2 products by now)
+  r = await seller("/api/seller/dashboard");
+  const ob = r.data.onboarding;
+  check("dashboard onboarding checklist present", !!ob && ob.total === 7 && Array.isArray(ob.steps), JSON.stringify(ob));
+  check("checklist steps reflect real state",
+    ob.steps.find((x) => x.key === "create_store").done === true &&
+    ob.steps.find((x) => x.key === "first_product").done === true &&
+    typeof ob.percent === "number" && ob.doneCount >= 2, JSON.stringify(ob.steps));
+  check("dashboard founding status for early store",
+    r.data.founding?.isFounding === true && r.data.founding.rank >= 1 && r.data.founding.limit === 50,
+    JSON.stringify(r.data.founding));
+  // share marking + dismiss/undismiss
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "shared" } });
+  check("sharing link marks checklist step", r.data.onboarding.steps.find((x) => x.key === "share_link").done === true);
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "dismiss" } });
+  check("checklist dismiss remembered", r.data.onboarding.dismissed === true);
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "undismiss" } });
+  check("checklist undismiss works", r.data.onboarding.dismissed === false);
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "bogus" } });
+  check("unknown onboarding action 400", r.status === 400, `got ${r.status}`);
+  // founding badge public on storefront + product + home
+  const anon5 = client();
+  r = await anon5(`/api/stores/${store.slug}`);
+  check("storefront data founding badge", r.data.store.founding === true && r.data.store.foundingRank >= 1, JSON.stringify(r.data.store.founding));
+  r = await anon5(`/api/products/${product.id}`);
+  check("product data storeFounding", r.data.product.storeFounding === true && r.data.store.founding === true);
+  r = await anon5("/api/home");
+  check("home founding summary", r.data.founding.limit === 50 && r.data.founding.foundingCount >= 1 && Array.isArray(r.data.featuredStores));
+  // backup + digest auth: normal user and anonymous blocked
+  r = await anon5("/api/admin/backup/export?format=json");
+  check("backup export unauthenticated 401", r.status === 401, `got ${r.status}`);
+  r = await buyer("/api/admin/backup");
+  check("normal user backup 403", r.status === 403, `got ${r.status}`);
+  r = await buyer("/api/admin/digest/send", { method: "POST", body: {} });
+  check("normal user digest send 403", r.status === 403, `got ${r.status}`);
+  r = await anon5("/api/cron/seller-digest", { method: "POST", body: {} });
+  check("cron digest without secret blocked", [401, 503].includes(r.status), `got ${r.status}`);
+  if (CLAIM) {
+    // sub-admin blocked from backup/digest/featured controls
+    r = await buyerB("/api/admin/backup");
+    check("sub-admin backup 403 (full admin only)", r.status === 403, `got ${r.status}`);
+    r = await buyerB(`/api/admin/stores/${store.id}`, { method: "PATCH", body: { action: "feature" } });
+    check("sub-admin feature store 403", r.status === 403, `got ${r.status}`);
+    // featured flow
+    r = await admin(`/api/admin/stores/${store.id}`, { method: "PATCH", body: { action: "feature" } });
+    check("full admin features store", r.status === 200 && r.data.featured === true, JSON.stringify(r.data));
+    r = await anon5("/api/home");
+    check("featured store + products on home data",
+      r.data.featuredStores.some((x) => x.id === store.id) && r.data.featuredProducts.length >= 1,
+      JSON.stringify(r.data.featuredStores.map((x) => x.slug)));
+    // founding revoke + grant round-trip
+    r = await admin(`/api/admin/stores/${store.id}`, { method: "PATCH", body: { action: "revoke_founding" } });
+    check("admin revokes founding", r.status === 200 && r.data.founding === false);
+    r = await anon5(`/api/stores/${store.slug}`);
+    check("revoked founding badge gone publicly", r.data.store.founding === false);
+    r = await admin(`/api/admin/stores/${store.id}`, { method: "PATCH", body: { action: "reset_founding" } });
+    check("admin resets founding to automatic", r.status === 200 && r.data.founding === true);
+    r = await admin("/api/admin/stores");
+    check("admin stores founding summary x/50", r.data.founding.limit === 50 && r.data.founding.foundingCount >= 1,
+      JSON.stringify(r.data.founding));
+    // digest: forced send, then dedupe on normal send
+    r = await admin("/api/admin/digest/send", { method: "POST", body: { force: true } });
+    check("admin sends seller digest", r.status === 200 && r.data.digestsSent >= 1, JSON.stringify(r.data));
+    r = await seller("/api/notifications");
+    check("seller received weekly summary notification",
+      r.data.notifications.some((n) => /weekly VibeMarket summary/i.test(n.title)),
+      JSON.stringify(r.data.notifications.slice(0, 3).map((n) => n.title)));
+    if (OUTBOX) check("digest email captured in outbox",
+      outboxMail(`seller${stamp}@test.ng`).some((m) => /weekly VibeMarket summary/i.test(m.subject)));
+    r = await admin("/api/admin/digest/send", { method: "POST", body: {} });
+    check("digest dedupe: second normal send sends none", r.status === 200 && r.data.digestsSent === 0, JSON.stringify(r.data));
+    // opt-out honoured even when forced
+    r = await seller2("/api/me", { method: "PATCH", body: { sellerDigest: false } });
+    check("seller can opt out of digest", r.status === 200 && r.data.user.sellerDigest === false, JSON.stringify(r.data.user));
+    r = await seller2("/api/notifications");
+    const seller2DigestsBefore = r.data.notifications.filter((n) => /weekly VibeMarket summary/i.test(n.title)).length;
+    r = await admin("/api/admin/digest/send", { method: "POST", body: { force: true } });
+    r = await seller2("/api/notifications");
+    check("opted-out seller gets no forced digest",
+      r.data.notifications.filter((n) => /weekly VibeMarket summary/i.test(n.title)).length === seller2DigestsBefore);
+    await seller2("/api/me", { method: "PATCH", body: { sellerDigest: true } });
+    // backup meta + JSON export content, secrets excluded
+    r = await admin("/api/admin/backup");
+    check("admin backup meta counts + size", r.status === 200 && r.data.backup.counts.users >= 3 &&
+      r.data.backup.storageBytes > 0, JSON.stringify(r.data.backup));
+    r = await admin("/api/admin/backup/export?format=json");
+    check("backup JSON download headers", r.status === 200 &&
+      /attachment; filename="vibemarket-backup-/.test(r.headers.get("content-disposition") || ""),
+      r.headers.get("content-disposition"));
+    check("backup JSON has data, no secrets",
+      r.data.meta?.app === "VibeMarket" && r.data.users.length >= 3 &&
+      !r.text.includes("passwordHash") && !r.text.includes("scrypt:") &&
+      !r.text.includes("verifyCodeHash") && !r.text.includes("resetTokenHash") &&
+      !r.text.includes("documentDataUrl"), r.text.slice(0, 200));
+    r = await admin("/api/admin/backup/export?format=csv&kind=users");
+    check("users CSV export", r.status === 200 && r.text.startsWith("id,name,email") &&
+      !r.text.includes("passwordHash"), r.text.slice(0, 120));
+    r = await admin("/api/admin/backup/export?format=csv&kind=orders");
+    check("orders CSV export", r.status === 200 && r.text.startsWith("id,reference,productName"));
+    r = await admin("/api/admin/backup/export?format=csv&kind=bogus");
+    check("bogus CSV kind 400", r.status === 400, `got ${r.status}`);
+    r = await admin("/api/admin/backup");
+    check("last backup time recorded", !!r.data.backup.lastBackupAt);
+    r = await admin("/api/admin/audit");
+    check("backup + digest + featured audit-logged",
+      ["backup.export", "digest.send", "store.feature"].every((a) => r.data.auditLog.some((x) => x.action === a)),
+      JSON.stringify(r.data.auditLog.slice(0, 5).map((x) => x.action)));
+  }
+}
 
 console.log(results.join("\n"));
 console.log(`\n${pass} passed, ${fail} failed`);

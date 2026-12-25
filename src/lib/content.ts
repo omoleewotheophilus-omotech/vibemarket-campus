@@ -68,6 +68,11 @@ export const FAQ_GROUPS: FaqGroup[] = [
         links: [{ label: "Seller guide", href: "/sell-on-vibemarket" }],
       },
       {
+        q: "What is a Founding Seller on VibeMarket?",
+        a: "The first 50 stores created on VibeMarket are Founding Sellers and carry a Founding Seller badge on their storefront and listings. Founding sellers will be featured free when students resume in January. Featured stores on the homepage and campus pages are chosen by VibeMarket.",
+        links: [{ label: "Open your store", href: "/sell-on-vibemarket" }],
+      },
+      {
         q: "Do I need student ID verification to sell?",
         a: "No. Seller verification is optional on VibeMarket and listings publish immediately without it. Sellers who choose to verify and are approved receive a Verified badge on their storefront; unverified sellers can still list, receive orders, and sell normally.",
       },

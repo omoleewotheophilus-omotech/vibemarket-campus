@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, btnGhost, btnPrimary, inputCls, labelCls } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
-import { ProductCard, RatingSummary, ReliabilityLine, ReportButton, ResponseLine, ReviewKindBadge, Stars, VerifiedBadge, productGrid } from "@/components/ui";
+import { ProductCard, RatingSummary, ReliabilityLine, ReportButton, ResponseLine, ReviewKindBadge, Stars, VerifiedBadge, FoundingBadge, FeaturedBadge, productGrid } from "@/components/ui";
 import { formatRelative, listedLabel } from "@/lib/time";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
@@ -73,7 +73,7 @@ export default function ProductDetail({ id }: { id: string }) {
           <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-100 font-bold text-brand-700">
             {store.logoUrl ? <img src={store.logoUrl} alt="" className="h-full w-full object-cover" /> : store.name.slice(0, 1).toUpperCase()}
           </span>
-          <span className="min-w-0"><span className="flex min-w-0 items-center gap-1.5 font-bold"><span className="truncate">{store.name}</span>{store.verified && <VerifiedBadge />}</span>
+          <span className="min-w-0"><span className="flex min-w-0 items-center gap-1.5 font-bold"><span className="truncate">{store.name}</span>{store.verified && <VerifiedBadge />}{store.founding && <FoundingBadge />}{store.featured && <FeaturedBadge />}</span>
           {store.reviewCount > 0 && store.rating != null
             ? <span className="flex items-center gap-1 text-[13px]"><Stars rating={store.rating} /><strong>{Number(store.rating).toFixed(1)}</strong><span className="text-muted">({store.reviewCount} reviews)</span></span>
             : <span className="text-[13px] text-muted">New seller — no reviews yet</span>}

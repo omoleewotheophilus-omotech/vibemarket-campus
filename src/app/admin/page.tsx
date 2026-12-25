@@ -6,7 +6,7 @@ import { api } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
 import { ReviewKindBadge, Stars, StatusPill } from "@/components/ui";
 
-const TABS = ["Overview", "Analytics", "Reports", "Users", "Listings", "Stores", "Verification", "Orders", "Reviews", "Audit log"] as const;
+const TABS = ["Overview", "Analytics", "Reports", "Users", "Listings", "Stores", "Verification", "Orders", "Reviews", "Backup", "Audit log"] as const;
 
 export default function Admin() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
@@ -26,10 +26,13 @@ export default function Admin() {
         api("/api/admin/reviews"),
         stats.adminRole === "full_admin" ? api("/api/admin/analytics").catch(() => null) : Promise.resolve(null),
       ]);
+      const backup = stats.adminRole === "full_admin"
+        ? await api("/api/admin/backup").catch(() => null) : null;
       setData({ stats: stats.stats, emailSendingConfigured: stats.emailSendingConfigured,
         reports: reports.reports, users: users.users, listings: listings.products,
         stores: stores.stores, verification: verification.submissions, orders: orders.orders, audit: audit.auditLog,
-        reviews: reviews.reviews, analytics: analytics?.analytics || null });
+        reviews: reviews.reviews, analytics: analytics?.analytics || null,
+        founding: stores.founding || null, backup: backup?.backup || null });
     } catch { setDenied(true); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -56,7 +59,7 @@ export default function Admin() {
       <span className="rounded-full bg-brand-600 px-2.5 py-1 text-[12px] font-bold text-white">
         {isFull ? "Full admin" : "Sub admin"}</span></h1>
     <nav className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 pb-1" aria-label="Admin sections">
-      {TABS.filter((t) => t !== "Analytics" || isFull).map((t) => <button key={t} onClick={() => setTab(t)}
+      {TABS.filter((t) => (t !== "Analytics" && t !== "Backup") || isFull).map((t) => <button key={t} onClick={() => setTab(t)}
         className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 py-2 text-sm font-semibold ${tab === t ? "bg-brand-600 text-white" : "border border-brand-200 bg-white text-brand-700"}`}>{t}</button>)}
     </nav>
 
@@ -146,14 +149,31 @@ export default function Admin() {
     </div>}
 
     {tab === "Stores" && <div className="mt-2 space-y-3">
+      {data.founding && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 shadow-card">
+        <p className="font-bold text-amber-900">Founding Sellers: {data.founding.foundingCount} of {data.founding.limit}</p>
+        <p className="mt-1 text-sm text-amber-900">The first {data.founding.limit} stores by creation order carry the Founding Seller badge
+          automatically. {data.founding.spotsRemaining > 0
+            ? `${data.founding.spotsRemaining} founding spot${data.founding.spotsRemaining === 1 ? "" : "s"} remaining.`
+            : "All founding spots are taken."} You can grant or revoke founding, and choose featured stores for the homepage and campus pages. Every change is audit-logged.</p>
+      </div>}
       {(data.stores || []).length === 0 && <p className="text-muted">No stores yet.</p>}
       {(data.stores || []).map((st: any) => <div key={st.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white p-4 shadow-card">
         <div className="min-w-0 flex-1">
           <Link href={`/store/${st.slug}`} className="vm-wrap inline-flex min-h-[44px] items-center font-bold hover:text-brand-700">{st.name}</Link>
           {st.verified && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">✓ Verified</span>}
-          <p className="text-[13px] text-muted">{st.category} · {st.campusId} · {st.productCount} products · created {formatRelative(st.createdAt)}</p>
+          {st.founding && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">★ Founding Seller{st.foundingRank ? ` #${st.foundingRank}` : ""}</span>}
+          {st.featured && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">Featured</span>}
+          <p className="text-[13px] text-muted">{st.ownerName} · {st.category} · {st.campusId} · {st.productCount} products · created {formatRelative(st.createdAt)}</p>
         </div>
-        {isFull && <button className={danger} onClick={() => act(() => del(`/api/admin/stores/${st.id}`), `Remove store "${st.name}" and its products?`)}>Remove store</button>}
+        {isFull && <div className="flex flex-wrap gap-2">
+          {st.featured
+            ? <button className={btn} onClick={() => act(() => patch(`/api/admin/stores/${st.id}`, { action: "unfeature" }))}>Unfeature</button>
+            : <button className={btn} onClick={() => act(() => patch(`/api/admin/stores/${st.id}`, { action: "feature" }))}>Feature store</button>}
+          {st.founding
+            ? <button className={btn} onClick={() => act(() => patch(`/api/admin/stores/${st.id}`, { action: "revoke_founding" }), `Revoke Founding Seller badge from ${st.name}?`)}>Revoke founding</button>
+            : <button className={btn} onClick={() => act(() => patch(`/api/admin/stores/${st.id}`, { action: "grant_founding" }), `Grant Founding Seller badge to ${st.name}?`)}>Grant founding</button>}
+          <button className={danger} onClick={() => act(() => del(`/api/admin/stores/${st.id}`), `Remove store "${st.name}" and its products?`)}>Remove store</button>
+        </div>}
       </div>)}
     </div>}
 
@@ -202,6 +222,20 @@ export default function Admin() {
         </div>;
       const funnelMax = Math.max(1, a.funnel30.pageViews);
       return <div className="mt-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
+          <div className="min-w-0">
+            <h3 className="font-bold">Weekly seller summary</h3>
+            <p className="mt-0.5 text-sm text-muted">Sellers automatically get a weekly digest of their real views,
+              messages, orders and reviews (in-app, push and email), plus a nudge if inactive for 14+ days.
+              Opening this Analytics tab sends any that are due.</p>
+          </div>
+          <button className="inline-flex min-h-[44px] shrink-0 items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white transition hover:bg-brand-700"
+            onClick={() => act(async () => {
+              const r = await api("/api/admin/digest/send", { method: "POST", body: JSON.stringify({ force: true }) });
+              alert(`Sent ${r.digestsSent} seller digest${r.digestsSent === 1 ? "" : "s"}, ${r.nudgesSent} inactivity nudge${r.nudgesSent === 1 ? "" : "s"} and ${r.emailsSent} email${r.emailsSent === 1 ? "" : "s"}.`);
+            }, "Send the weekly summary to all sellers now? Sellers who turned it off will not receive it.")}>
+            Send weekly seller digest now</button>
+        </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {card("Visitors today", a.traffic.today.visitors, `${a.traffic.today.pageViews} page views`)}
           {card("Visitors (7 days)", a.traffic.last7.visitors, `${a.traffic.last7.pageViews} page views`)}
@@ -290,6 +324,43 @@ export default function Admin() {
         </div>
       </div>)}
     </div>}
+
+    {tab === "Backup" && isFull && (() => {
+      const b = data.backup;
+      const dl = "inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white transition hover:bg-brand-700";
+      const dlGhost = "inline-flex min-h-[44px] items-center rounded-md border border-[#c5c6c9] bg-white px-5 py-2.5 font-semibold text-ink transition hover:border-ink";
+      return <div className="mt-4 space-y-4">
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900" role="alert">
+          <strong>This file contains personal data</strong> — names, emails, phone numbers and order details.
+          Store it safely (for example in your private Drive) and never share it publicly.
+          Password hashes, tokens, payment screenshots and verification documents are excluded.
+          This is <strong>export only</strong> — there is no automatic restore button.
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[["Users", b?.counts?.users], ["Stores", b?.counts?.stores], ["Products", b?.counts?.products],
+            ["Orders", b?.counts?.orders], ["Reviews", (b?.counts?.reviews || 0) + (b?.counts?.buyerReviews || 0)],
+            ["Reports", b?.counts?.reports], ["Conversations", b?.counts?.conversations],
+            ["Database size", b ? `${(b.storageBytes / 1024).toFixed(0)} KB` : "—"]].map(([t, v]) =>
+            <div key={t as string} className="min-w-0 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
+              <p className="vm-wrap text-2xl font-bold text-brand-700 sm:text-3xl">{v ?? "—"}</p>
+              <p className="text-sm text-muted mt-1">{t}</p></div>)}
+        </div>
+        <div className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
+          <h3 className="font-bold">Download backup</h3>
+          <p className="mt-1 text-sm text-muted">
+            Last backup: {b?.lastBackupAt ? formatRelative(b.lastBackupAt) : "never"}.
+            Recommended: download the full JSON backup weekly and keep the last few copies.</p>
+          <div className="mt-4 flex flex-wrap gap-2.5">
+            <a className={dl} href="/api/admin/backup/export?format=json" download>Download full backup (JSON)</a>
+            <a className={dlGhost} href="/api/admin/backup/export?format=csv&kind=users" download>Users CSV</a>
+            <a className={dlGhost} href="/api/admin/backup/export?format=csv&kind=stores" download>Stores CSV</a>
+            <a className={dlGhost} href="/api/admin/backup/export?format=csv&kind=products" download>Products CSV</a>
+            <a className={dlGhost} href="/api/admin/backup/export?format=csv&kind=orders" download>Orders CSV</a>
+          </div>
+          <p className="mt-3 text-[13px] text-muted">Every download is recorded in the audit log. Only the full admin can access backups — sub admins cannot.</p>
+        </div>
+      </div>;
+    })()}
 
     {tab === "Audit log" && <div className="mt-2 space-y-2">
       {(data.audit || []).length === 0 && <p className="text-muted">No admin actions recorded yet.</p>}

@@ -48,6 +48,7 @@ npm run dev
 | `APP_URL` | Optional. Base URL used in reset emails. |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push notifications (VAPID). Generate one key pair, set all three in Vercel Production env (`VAPID_SUBJECT=mailto:officialvibemarket@gmail.com`). Public key is browser-safe; private key stays secret. Dormant until set. Users enable per device from the banner, profile, or seller dashboard; iOS requires the installed home-screen app (16.4+). |
 | `PUSH_OUTBOX_FILE` | Local/test only: capture push payloads as JSON lines instead of sending (E2E dispatch assertions). |
+| `CRON_SECRET` | Optional. Enables `POST /api/cron/seller-digest` (Bearer or `x-cron-secret` header) for an external weekly cron. Without it, due seller digests/nudges send lazily when the full admin opens Analytics, or via Admin → Analytics → “Send weekly seller digest now”. |
 
 ## Tests
 ```bash
@@ -60,6 +61,12 @@ discovery, saving, ordering (incl. idempotency), buyer-initiated chat, web-push 
 (seller-initiated chat is rejected), payment screenshot upload → seller
 confirmation, fulfilment → completion, notifications, authorization checks
 (other users cannot read orders/threads/proofs), and campus filtering.
+
+## Growth features
+- **Seller onboarding checklist** (dashboard + profile): steps derived from real state (verify email, create store, logo + description, 1st/3rd product, share link, notifications), progress %, next-step CTA, dismiss remembered, celebratory completion.
+- **Founding Sellers:** first 50 stores by creation order get a Founding Seller badge automatically (storefront, product seller card, store/product cards). Full admin can grant/revoke/reset founding and feature/unfeature stores (Admin → Stores, audit-logged); featured stores/products appear on the homepage and campus pages, hidden when none are featured.
+- **Seller re-engagement:** weekly digest of real last-7-days views/visits/messages/orders/reviews + one tip (in-app + push + email when SMTP configured), max once/7 days per seller, opt-out in Profile. Sellers with products but 14+ days inactive get a nudge max once/14 days. Zero-activity digests are honestly labelled.
+- **Admin backup/export** (Admin → Backup, full admin only): full JSON export + users/stores/products/orders CSVs. Password hashes, tokens, payment screenshots, verification documents and image data are excluded. Export only — no automatic restore. Downloads are audit-logged; the file contains personal data, store it safely.
 
 ## Known limitations & migration path
 - **Blob JSON concurrency:** writes are serialized per server process with

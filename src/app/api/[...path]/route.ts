@@ -2,7 +2,8 @@ import { NextRequest, NextResponse, after } from "next/server";
 import crypto from "crypto";
 import { mutate, readDB } from "@/lib/db";
 import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
-import { emailVerificationEnabled, passwordResetEmail, sendMail, verificationEmail } from "@/lib/mail";
+import { emailVerificationEnabled, passwordResetEmail, sellerDigestEmail, sendMail, smtpConfigured, verificationEmail } from "@/lib/mail";
+import { backupCsv, buildBackupExport, digestText, estimateDbBytes, foundingRank, foundingSummary, isFoundingStore, onboardingChecklist, sellerDigest, sellersDueDigest, sellersDueInactivityNudge } from "@/lib/growth";
 import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
 import { BUYER_REVIEW_TAGS, CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
 import { buyerRating, buyerReviewFor, isBuyerReviewRevealed, isReviewVisible, orderReviewsRevealed, publicSellerResponse, reliability, reviewRevealAt, reviewSummary, sellerResponse, visibleReviews } from "@/lib/trust";
@@ -63,7 +64,8 @@ function notify(db: DB, userId: string, title: string, message: string, link?: s
 const publicStore = (s: Store) => ({ ...s });
 function enrichStore(db: DB, s: Store) {
   const summary = reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === s.id)));
-  return { ...publicStore(s), rating: summary.rating, reviewCount: summary.total,
+  return { ...publicStore(s), founding: isFoundingStore(db, s), foundingRank: foundingRank(db, s.id),
+    featured: !!s.featured, rating: summary.rating, reviewCount: summary.total,
     verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
     reliability: reliability(db, s.ownerId),
     response: publicSellerResponse(db, s),
@@ -76,6 +78,7 @@ function enrichProduct(db: DB, p: Product) {
   const storeSummary = store ? reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))) : null;
   return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
     storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
+    storeFounding: store ? isFoundingStore(db, store) : false, storeFeatured: !!store?.featured,
     reviewCount: summary.total, rating: summary.rating,
     verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
     storeRating: storeSummary?.rating ?? null, storeReviewCount: storeSummary?.total ?? 0,
@@ -150,6 +153,54 @@ function publicOrder(o: Order, viewerId: string) {
       ? { handoverCode: handoverCode(o) } : {}) };
 }
 
+/** Weekly seller digest + 14-day inactivity nudge. In-app notification +
+ *  push (via notify) + email when SMTP is configured. Per-seller stamps
+ *  dedupe: digest max once/7 days, nudge max once/14 days, opt-out honoured.
+ *  Zero-activity sellers still get an honestly-labelled digest with a tip. */
+async function runSellerDigests(opts: { force?: boolean } = {}) {
+  const emails: { to: string; name: string; title: string; message: string }[] = [];
+  const result = await mutate((db) => {
+    const nowMs = Date.now();
+    const due = opts.force
+      ? db.users.filter((u) => u.role === "seller" && !u.isSuspended &&
+          u.notificationPrefs?.sellerDigest !== false &&
+          db.stores.some((s) => s.ownerId === u.id))
+      : sellersDueDigest(db, nowMs);
+    let digestsSent = 0;
+    for (const u of due) {
+      const d = sellerDigest(db, u.id, nowMs);
+      if (!d) continue;
+      const { title, message } = digestText(d);
+      notify(db, u.id, title, message, "/sell",
+        `Your weekly summary: ${d.productViews} product views, ${d.messages} messages, ${d.orders} orders.`);
+      u.lastDigestAt = now();
+      emails.push({ to: u.email, name: u.name, title, message });
+      digestsSent++;
+    }
+    let nudgesSent = 0;
+    for (const u of sellersDueInactivityNudge(db, nowMs)) {
+      const store = db.stores.find((s) => s.ownerId === u.id)!;
+      const campus = db.campuses.find((c) => c.id === store.campusId)?.shortName || "your campus";
+      notify(db, u.id, "Buyers are browsing your campus",
+        `Your store ${store.name} has products listed but you have not been active recently. Students at ${campus} are browsing VibeMarket — check your messages and add a fresh product to get seen.`,
+        "/sell", "Buyers are browsing your campus. Open your Seller Dashboard.");
+      u.lastInactivityNudgeAt = now();
+      nudgesSent++;
+    }
+    db.settings = db.settings || {};
+    db.settings.lastDigestRunAt = now();
+    return { digestsSent, nudgesSent, sellersConsidered: due.length };
+  });
+  let emailsSent = 0;
+  if (smtpConfigured() || process.env.MAIL_OUTBOX_FILE) {
+    for (const e of emails) {
+      try { const r = await sendMail({ to: e.to, ...sellerDigestEmail(e.name, e.title, e.message) });
+        if (r.sent) emailsSent++; } catch { /* digest already delivered in-app */ }
+    }
+  }
+  return { ...result, emailsSent };
+}
+
 async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const parts = (await ctx.params).path;
   const route = parts.join("/");
@@ -189,7 +240,12 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         (b.views + db.savedProducts.filter((s) => s.productId === b.id).length * 3) -
         (a.views + db.savedProducts.filter((s) => s.productId === a.id).length * 3));
       const stores = [...db.stores].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      return ok({ recent: byNew.slice(0, 12).map((p) => enrichProduct(db, p)),
+      const featuredStores = stores.filter((s) => s.featured);
+      const featuredIds = new Set(featuredStores.map((s) => s.id));
+      return ok({ featuredStores: featuredStores.slice(0, 8).map((s) => enrichStore(db, s)),
+        featuredProducts: byNew.filter((p) => featuredIds.has(p.storeId)).slice(0, 8).map((p) => enrichProduct(db, p)),
+        founding: foundingSummary(db),
+        recent: byNew.slice(0, 12).map((p) => enrichProduct(db, p)),
         popular: popular.slice(0, 12).map((p) => enrichProduct(db, p)),
         stores: stores.slice(0, 12).map((s) => enrichStore(db, s)),
         categoryCounts: CATEGORIES.map((c) => ({ name: c, count: avail.filter((p) => p.category === c).length })),
@@ -320,6 +376,18 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           isOwner: store.ownerId === user.id } : null,
         myReview: mine ? publicReview(db, mine) : null,
         emailVerificationRequired: emailVerificationEnabled() });
+    }
+
+    // ---------- cron (secret-protected, no login) ----------
+    if (route === "cron/seller-digest" && method === "POST") {
+      const secret = process.env.CRON_SECRET || "";
+      if (!secret) return err("Cron is not configured.", 503);
+      const given = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "")
+        || req.headers.get("x-cron-secret") || "";
+      if (given.length !== secret.length ||
+          !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret)))
+        return err("Invalid cron secret.", 401);
+      return ok({ ok: true, ...(await runSellerDigests()) });
     }
 
     // ---------- auth ----------
@@ -454,6 +522,8 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         if (body.phone !== undefined) u.phone = str(body.phone, 40);
         if (avatar?.length) u.avatarUrl = avatar[0];
         if (body.campusId && db.campuses.some((c) => c.id === body.campusId)) u.campusId = body.campusId;
+        if (body.sellerDigest !== undefined)
+          u.notificationPrefs = { ...u.notificationPrefs, sellerDigest: !!body.sellerDigest };
         return u;
       });
       return ok({ user: publicUser(updated) });
@@ -461,6 +531,21 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
     if (route === "me/become-seller" && method === "POST") {
       const updated = await mutate((db) => { const u = db.users.find((x) => x.id === user.id)!; u.role = "seller"; return u; });
       return ok({ user: publicUser(updated) });
+    }
+    if (route === "me/onboarding" && method === "POST") {
+      const action = str(body.action, 20);
+      if (!["shared", "dismiss", "undismiss"].includes(action)) return err("Unknown onboarding action.");
+      await mutate((db) => {
+        const u = db.users.find((x) => x.id === user.id)!;
+        u.onboarding = u.onboarding || {};
+        if (action === "shared") u.onboarding.sharedLinkAt = now();
+        if (action === "dismiss") u.onboarding.dismissedAt = now();
+        if (action === "undismiss") u.onboarding.dismissedAt = undefined;
+      });
+      const db = await readDB();
+      const me = db.users.find((x) => x.id === user.id)!;
+      return ok({ onboarding: onboardingChecklist(db, me, { emailVerified: !emailVerificationEnabled() || isEmailVerified(me),
+        pushDevices: (db.pushSubscriptions || []).filter((s) => s.userId === me.id).length }) });
     }
     if (route === "me/password" && method === "POST") {
       if (!verifyPassword(String(body.current || ""), user.passwordHash)) return err("Current password is incorrect.", 401);
@@ -619,8 +704,14 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         completedOrders: orders.filter((o) => o.status === "completed").length,
         productViews: products.reduce((a, p) => a + p.views, 0) },
         reviewLink: store ? `https://vibemarket.com.ng/review/${store.slug}` : null,
+        storeLink: store ? `https://vibemarket.com.ng/store/${store.slug}` : null,
         reviewSummary: summary, reliability: reliability(db, user.id),
-        response: sellerResponse(db, user.id) });
+        response: sellerResponse(db, user.id),
+        onboarding: onboardingChecklist(db, db.users.find((u) => u.id === user.id) || user,
+          { emailVerified: !emailVerificationEnabled() || isEmailVerified(user),
+            pushDevices: (db.pushSubscriptions || []).filter((s) => s.userId === user.id).length }),
+        founding: store ? { isFounding: isFoundingStore(db, store), rank: foundingRank(db, store.id),
+          featured: !!store.featured, ...foundingSummary(db) } : null });
     }
 
     // ---------- orders ----------
@@ -1249,7 +1340,30 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       }
       if (route === "admin/stores" && method === "GET") {
         const db = await readDB();
-        return ok({ stores: db.stores.map((s) => ({ ...s, productCount: db.products.filter((p) => p.storeId === s.id).length })) });
+        return ok({ founding: foundingSummary(db),
+          stores: db.stores.map((s) => ({ ...s, productCount: db.products.filter((p) => p.storeId === s.id).length,
+            founding: isFoundingStore(db, s), foundingRank: foundingRank(db, s.id), featured: !!s.featured,
+            ownerName: db.users.find((u) => u.id === s.ownerId)?.name || "" }))
+            .sort((a, b) => (a.foundingRank || 9999) - (b.foundingRank || 9999)) });
+      }
+      if (parts[1] === "stores" && parts.length === 3 && method === "PATCH") {
+        const e = fullOnly(); if (e) return e;
+        const action = str(body.action, 30);
+        const result = await mutate((db) => {
+          const st = db.stores.find((x) => x.id === parts[2]);
+          if (!st) return { error: "Store not found", status: 404 };
+          if (action === "grant_founding") st.foundingOverride = true;
+          else if (action === "revoke_founding") st.foundingOverride = false;
+          else if (action === "reset_founding") st.foundingOverride = undefined;
+          else if (action === "feature") { st.featured = true; st.featuredAt = now(); }
+          else if (action === "unfeature") { st.featured = false; st.featuredAt = undefined; }
+          else return { error: "Unknown action.", status: 400 };
+          st.updatedAt = now();
+          audit(db, `store.${action}`, "store", st.id, str(body.reason, 500) || st.name);
+          return { ok: true, founding: isFoundingStore(db, st), featured: !!st.featured };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
       }
       if (parts[1] === "stores" && parts.length === 3 && method === "DELETE") {
         const e = fullOnly(); if (e) return e;
@@ -1327,6 +1441,13 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       }
       if (route === "admin/analytics" && method === "GET") {
         const e = fullOnly(); if (e) return e; // full admin only
+        // Lazy weekly trigger: opening Analytics sends any due seller
+        // digests/nudges (deduped per seller), so no cron infra is needed.
+        // A CRON_SECRET-protected endpoint also exists for external cron.
+        const pre = await readDB();
+        const lastRun = pre.settings?.lastDigestRunAt;
+        if (!lastRun || Date.now() - Date.parse(lastRun) >= 7 * 86_400_000)
+          await runSellerDigests().catch(() => {});
         const db = await readDB();
         const events = db.analyticsEvents || [];
         const dayMs = 86400_000;
@@ -1405,6 +1526,46 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           },
           note: "Visitors are counted with a daily-rotating anonymous hash. No IP addresses are stored and private pages are never tracked. Completed order value is the value of orders completed on VibeMarket, not platform revenue — money never touches the platform.",
         } });
+      }
+      if (route === "admin/digest/send" && method === "POST") {
+        const e = fullOnly(); if (e) return e;
+        const result = await runSellerDigests({ force: body.force === true });
+        await mutate((db) => audit(db, "digest.send", "platform", "seller-digest",
+          `${result.digestsSent} digests, ${result.nudgesSent} inactivity nudges, ${result.emailsSent} emails${body.force ? " (forced)" : ""}`));
+        return ok({ ok: true, ...result });
+      }
+      if (route === "admin/backup" && method === "GET") {
+        const e = fullOnly(); if (e) return e;
+        const db = await readDB();
+        const exp = buildBackupExport(db, now());
+        return ok({ backup: { counts: exp.meta.counts, lastBackupAt: db.settings?.lastBackupAt || null,
+          lastDigestRunAt: db.settings?.lastDigestRunAt || null,
+          storageBytes: estimateDbBytes(db), founding: foundingSummary(db) } });
+      }
+      if (route === "admin/backup/export" && method === "GET") {
+        const e = fullOnly(); if (e) return e;
+        const format = q.get("format") || "json";
+        const kind = q.get("kind") || "users";
+        if (format === "csv" && !["users", "stores", "products", "orders"].includes(kind))
+          return err("CSV kind must be users, stores, products or orders.");
+        if (!["json", "csv"].includes(format)) return err("Format must be json or csv.");
+        const stamp = now();
+        const db = await mutate((db2) => {
+          db2.settings = db2.settings || {};
+          db2.settings.lastBackupAt = stamp;
+          audit(db2, "backup.export", "platform", format === "csv" ? `csv:${kind}` : "json",
+            "Full data export downloaded (secrets excluded)");
+          return db2;
+        });
+        const datePart = stamp.slice(0, 10);
+        if (format === "csv") {
+          return new NextResponse(backupCsv(db, kind as any), { status: 200, headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename="vibemarket-${kind}-${datePart}.csv"` } });
+        }
+        return new NextResponse(JSON.stringify(buildBackupExport(db, stamp), null, 2),
+          { status: 200, headers: { "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": `attachment; filename="vibemarket-backup-${datePart}.json"` } });
       }
       if (route === "admin/audit" && method === "GET") {
         const db = await readDB();

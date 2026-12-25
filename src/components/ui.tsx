@@ -13,6 +13,18 @@ export function VerifiedBadge() {
   </span>;
 }
 
+/** One of the first 50 stores on VibeMarket (or admin-granted). */
+export function FoundingBadge() {
+  return <span title="Founding Seller — one of the first 50 stores on VibeMarket"
+    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+    <svg className="h-3 w-3" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9Z" /></svg>
+    Founding Seller
+  </span>;
+}
+export function FeaturedBadge() {
+  return <span className="inline-flex shrink-0 items-center rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">Featured</span>;
+}
+
 export function Stars({ rating }: { rating: number }) {
   return <span className="text-amber-500" aria-label={`${rating} out of 5 stars`}>
     {"★".repeat(Math.round(rating))}<span className="text-gray-300">{"★".repeat(5 - Math.round(rating))}</span></span>;
@@ -127,6 +139,7 @@ export function ProductCard({ p }: { p: ProductT }) {
         <Avatar name={p.storeName || "Store"} src={p.storeLogoUrl} />
         <span className="truncate text-sm font-semibold text-ink">{p.storeName}</span>
         {p.storeVerified && <VerifiedBadge />}
+        {p.storeFounding && <FoundingBadge />}
       </div>
       <h3 className="mt-2 line-clamp-2 min-h-[42px] text-[15px] leading-snug text-ink transition group-hover:text-brand-700">{p.name}</h3>
       {(p.storeReviewCount > 0 && p.storeRating != null) || (p.reviewCount > 0 && p.rating != null)
@@ -153,7 +166,7 @@ export function StoreCard({ s }: { s: StoreT }) {
     <div className="flex flex-1 flex-col px-4 pb-4">
       <div className="-mt-6 mb-2.5"><Avatar name={s.name} src={s.logoUrl} size="h-12 w-12 text-lg ring-2 ring-white" /></div>
       <h3 className="flex items-center gap-1.5 font-bold text-ink transition group-hover:text-brand-700">
-        <span className="truncate">{s.name}</span>{s.verified && <VerifiedBadge />}
+        <span className="truncate">{s.name}</span>{s.verified && <VerifiedBadge />}{s.founding && <FoundingBadge />}{s.featured && <FeaturedBadge />}
       </h3>
       <p className="mt-1 line-clamp-2 min-h-[40px] text-sm text-muted">{s.description || s.category}</p>
       {s.reviewCount > 0 && s.rating != null && <p className="mt-1.5 flex items-center gap-1 text-sm">

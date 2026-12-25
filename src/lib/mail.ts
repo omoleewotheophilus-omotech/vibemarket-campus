@@ -113,6 +113,27 @@ export function verificationEmail(code: string, name?: string) {
   };
 }
 
+export function sellerDigestEmail(name: string, title: string, message: string) {
+  const first = name.split(" ")[0] || "there";
+  return {
+    subject: title,
+    text: [
+      `Hi ${first},`, "", message, "",
+      "Open your Seller Dashboard: https://vibemarket.com.ng/sell", "",
+      "You receive this weekly summary because you sell on VibeMarket. You can turn it off in your profile notification settings.",
+      "", "— The VibeMarket team",
+    ].join("\n"),
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#222325">
+  <p style="font-size:22px;font-weight:bold;margin:0 0 20px">Vibe<span style="color:#6d28d9">Market</span><span style="color:#6d28d9">.</span></p>
+  <p style="font-size:15px;line-height:1.55">Hi ${first},</p>
+  <p style="font-size:15px;line-height:1.55">${message}</p>
+  <p style="margin:20px 0"><a href="https://vibemarket.com.ng/sell" style="display:inline-block;background:#6d28d9;color:#ffffff;font-weight:bold;font-size:15px;text-decoration:none;border-radius:6px;padding:12px 22px">Open Seller Dashboard</a></p>
+  <p style="font-size:13px;line-height:1.55;color:#62646a">You receive this weekly summary because you sell on VibeMarket. You can turn it off in your profile notification settings.</p>
+  <p style="font-size:14px;line-height:1.55;color:#62646a">— The VibeMarket team</p>
+</div>`,
+  };
+}
+
 export function passwordResetEmail(link: string) {
   return {
     subject: "Reset your VibeMarket password",

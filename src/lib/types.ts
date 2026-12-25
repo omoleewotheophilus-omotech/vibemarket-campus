@@ -46,12 +46,23 @@ export interface User { id:string; name:string; email:string; passwordHash:strin
   verifyCodeHash?:string; verifyCodeExpiry?:string;
   verifyCodeAttempts?:number; verifyCodeLastSentAt?:string;
   /** Internal only — never exposed raw; public UI gets bucketed labels. */
-  lastActiveAt?:string; }
+  lastActiveAt?:string;
+  /** Seller onboarding checklist state (steps themselves are derived from
+   *  real account/store/product state; only share + dismiss are stored). */
+  onboarding?:{ sharedLinkAt?:string; dismissedAt?:string };
+  /** Seller re-engagement: opt-out + last-sent stamps prevent spam. */
+  notificationPrefs?:{ sellerDigest?:boolean };
+  lastDigestAt?:string; lastInactivityNudgeAt?:string; }
 export interface Campus { id:string; name:string; shortName:string; city:string; isDefault?:boolean }
 export interface Store { id:string; ownerId:string; name:string; slug:string; description:string;
   category:string; campusId:string; logoUrl?:string; coverUrl?:string;
   publicPhone?:string; publicWhatsapp?:string; publicEmail?:string;
-  isAvailable:boolean; verified:boolean; createdAt:string; updatedAt:string; }
+  isAvailable:boolean; verified:boolean; createdAt:string; updatedAt:string;
+  /** Founding Seller: undefined = automatic (first 50 stores by creation
+   *  order), true = admin-granted, false = admin-revoked. */
+  foundingOverride?:boolean;
+  /** Admin-chosen featured store (homepage + campus pages). */
+  featured?:boolean; featuredAt?:string; }
 export interface Product { id:string; storeId:string; sellerId:string; name:string; description:string;
   price:number; category:string; subcategory?:string; images:string[]; stock:number|null;
   condition?:string; isAvailable:boolean; campusId:string; views:number;
@@ -129,7 +140,7 @@ export interface DB {
   productViews:ProductView[];
   conversations:Conversation[]; messages:Message[]; auditLog:AuditEntry[];
   pushSubscriptions:PushSubscriptionRecord[]; analyticsEvents:AnalyticsEvent[];
-  settings:{ adminClaimUsed?:boolean };
+  settings:{ adminClaimUsed?:boolean; lastBackupAt?:string; lastDigestRunAt?:string };
 }
 
 export const LAGOS_CAMPUSES: Campus[] = [

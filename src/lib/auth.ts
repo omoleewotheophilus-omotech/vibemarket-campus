@@ -68,4 +68,5 @@ export const publicUser = (u: User) => ({
   id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || "",
   avatarUrl: u.avatarUrl || "", campusId: u.campusId, createdAt: u.createdAt, adminRole: u.adminRole || null,
   emailVerified: isEmailVerified(u),
+  sellerDigest: u.notificationPrefs?.sellerDigest !== false,
 });

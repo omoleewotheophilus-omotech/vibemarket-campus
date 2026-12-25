@@ -6,6 +6,8 @@ import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/
 import { CATEGORIES, formatNaira } from "@/lib/types";
 import { EmptyState, RatingSummary, ReliabilityLine, StatusPill } from "@/components/ui";
 import { PushSettingsCard } from "@/components/PushNotifications";
+import OnboardingChecklist from "@/components/OnboardingChecklist";
+import { FoundingBadge, FeaturedBadge } from "@/components/ui";
 import { formatRelative, listedLabel } from "@/lib/time";
 
 export function SellerNav() {
@@ -24,6 +26,7 @@ export function SellerDashboard() {
   const [orders, setOrders] = useState<any[]>([]);
   const [me, setMe] = useState<any>(null);
   const [copied, setCopied] = useState(false);
+  const markShared = () => { api("/api/me/onboarding", { method: "POST", body: JSON.stringify({ action: "shared" }) }).catch(() => {}); };
   useEffect(() => {
     api("/api/bootstrap").then(async (d) => {
       if (!d.user) return router.push("/login?next=/sell");
@@ -46,6 +49,15 @@ export function SellerDashboard() {
     {me?.adminRole && <Link href="/admin"
       className="mb-5 flex min-h-[44px] items-center justify-between rounded-lg bg-brand-600 px-5 py-3 font-bold text-white shadow-card transition hover:bg-brand-700">
       <span>Admin panel — analytics, users, reports</span><span aria-hidden="true">→</span></Link>}
+    {data.onboarding && <div className="mb-6"><OnboardingChecklist initial={data.onboarding} /></div>}
+    {data.store && data.founding?.isFounding && <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 shadow-card sm:p-5">
+      <p className="flex flex-wrap items-center gap-2"><FoundingBadge />{data.founding.featured && <FeaturedBadge />}
+        <strong className="text-amber-900">You are a Founding Seller{data.founding.rank ? ` (#${data.founding.rank} of the first ${data.founding.limit} stores)` : ""}.</strong></p>
+      <p className="mt-1.5 text-sm leading-relaxed text-amber-900">
+        Your Founding Seller badge shows on your storefront and listings. Founding sellers will be
+        featured free in January when students resume — keep your store active and stocked to make the most of it.
+        {data.founding.spotsRemaining > 0 && <> Only {data.founding.spotsRemaining} founding spot{data.founding.spotsRemaining === 1 ? "" : "s"} left — invite other campus sellers.</>}</p>
+    </div>}
     {!data.store && <EmptyState title="Create your storefront first" text="Give your store a name, logo and description — then publish products immediately, no approval wait."
       action={<Link href="/sell/store" className={btnPrimary}>Create my store</Link>} />}
     <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -78,15 +90,15 @@ export function SellerDashboard() {
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
         <code className="min-w-0 flex-1 truncate rounded-md bg-gray-50 px-3.5 py-2.5 text-sm text-brand-700">{data.reviewLink}</code>
         <button className={btnGhost} onClick={async () => {
-          try { await navigator.clipboard.writeText(data.reviewLink); setCopied(true);
+          try { await navigator.clipboard.writeText(data.reviewLink); setCopied(true); markShared();
             setTimeout(() => setCopied(false), 2000); } catch { prompt("Copy your review link:", data.reviewLink); } }}>
           {copied ? "✓ Copied" : "Copy link"}</button>
-        <a className={btnPrimary} target="_blank" rel="noopener noreferrer"
+        <a className={btnPrimary} target="_blank" rel="noopener noreferrer" onClick={markShared}
           href={`https://wa.me/?text=${encodeURIComponent(`Hello! Thank you for buying from ${data.store.name}. Please leave me a review on VibeMarket: ${data.reviewLink}`)}`}>
           Share on WhatsApp</a>
       </div>
     </div>}
-    <div className="mt-6"><PushSettingsCard seller /></div>
+    <div className="mt-6" id="notifications"><PushSettingsCard seller /></div>
     <h2 className="mt-8 mb-3 text-lg font-bold">Latest orders</h2>
     {orders.length === 0 ? <p className="text-muted text-sm">No orders yet. Share your storefront link to get discovered.</p>
       : <div className="space-y-2.5">{orders.map((o) => <Link key={o.id} href={`/orders/${o.id}`}
