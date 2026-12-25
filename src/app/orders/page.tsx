@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
-import { EmptyState, StatusPill } from "@/components/ui";
+import { BuyerRatingLine, EmptyState, StatusPill } from "@/components/ui";
 import { formatRelative } from "@/lib/time";
 
 function OrdersInner() {
@@ -43,6 +43,9 @@ function OrdersInner() {
               {o.reference} · {o.quantity} × {formatNaira(o.unitPrice)} = <strong className="text-brand-700">{formatNaira(o.total)}</strong>
               {tab === "buyer" ? ` · ${o.storeName}` : ` · ${o.buyerName}`}</span>
             <span className="block text-[12px] text-muted">Ordered {formatRelative(o.createdAt)}</span>
+            {tab === "seller" && <span className="mt-0.5 block"><BuyerRatingLine rating={o.buyerRating} /></span>}
+            {o.needsMyReview && <span className="mt-1.5 inline-block rounded-full bg-brand-100 px-2.5 py-1 text-[12px] font-bold text-brand-700">
+              ★ Review the {tab === "seller" ? "buyer" : "seller"}</span>}
           </span>
         </Link>)}
     </div>

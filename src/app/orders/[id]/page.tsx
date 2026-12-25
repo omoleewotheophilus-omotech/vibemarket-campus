@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/lib/client";
-import { formatNaira, ORDER_STATUS_LABELS } from "@/lib/types";
-import { ReliabilityLine, ReportButton, StatusPill } from "@/components/ui";
+import { BUYER_REVIEW_TAGS, formatNaira, ORDER_STATUS_LABELS } from "@/lib/types";
+import { BuyerRatingLine, ReliabilityLine, ReportButton, Stars, StatusPill } from "@/components/ui";
 import MessageSellerButton from "@/components/MessageSellerButton";
 import { formatFull, formatRelative } from "@/lib/time";
 
@@ -41,11 +41,15 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   const [instructions, setInstructions] = useState("");
   const [busy, setBusy] = useState(false);
   const [rating, setRating] = useState(5); const [reviewText, setReviewText] = useState("");
+  const [reviewTags, setReviewTags] = useState<string[]>([]);
+  const [editingReview, setEditingReview] = useState(false);
   const [deliveryFee, setDeliveryFee] = useState("0");
   const [meetupPlace, setMeetupPlace] = useState(""); const [meetupTime, setMeetupTime] = useState("");
   const [handoverInput, setHandoverInput] = useState("");
 
-  const load = () => api(`/api/orders/${id}`).then((d) => { setData(d); setInstructions(d.order.paymentInstructions || ""); })
+  const load = () => api(`/api/orders/${id}`).then((d) => { setData(d); setInstructions(d.order.paymentInstructions || "");
+      if (d.myReview) { setRating(d.myReview.rating); setReviewText(d.myReview.text || "");
+        setReviewTags(d.myReview.tags || []); } })
     .catch((e) => setError(e.message));
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
@@ -99,6 +103,9 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
           {pod ? "Pay on delivery — inspect first" : "Pay seller before delivery"}</span></p>
         <ReliabilityLine r={data.isBuyer ? o.sellerReliability : o.buyerReliability}
           label={data.isBuyer ? "Seller completed orders" : "Buyer completed orders"} />
+        {data.isSeller && <p className="mt-0.5"><BuyerRatingLine rating={o.buyerRating} />
+          {o.buyerReliability?.noShows > 0 && <span className="ml-2 text-[13px] font-medium text-amber-800">
+            {o.buyerReliability.noShows} no-show{o.buyerReliability.noShows === 1 ? "" : "s"} reported</span>}</p>}
         <p className="text-sm text-gray-600 mt-1">
           {o.fulfilment === "delivery" ? "Delivery" : "Campus collection"}
           {o.address ? ` — ${o.address}` : ""}</p>
@@ -323,19 +330,69 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       <ReportButton targetType="order" targetId={o.id} />
     </div>
 
-    {data.isBuyer && o.status === "completed" && !data.hasReview && <form
-      className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-5 space-y-3"
-      onSubmit={async (e) => { e.preventDefault();
-        try { await api(`/api/orders/${id}/review`, { method: "POST", body: JSON.stringify({ rating, text: reviewText }) }); load(); }
-        catch (err: any) { alert(err.message); } }}>
-      <h2 className="font-bold">Review this purchase</h2>
-      <div className="text-3xl">{[1, 2, 3, 4, 5].map((n) =>
-        <button type="button" key={n} aria-label={`${n} stars`} onClick={() => setRating(n)}
-          className={`inline-flex h-11 w-11 items-center justify-center ${n <= rating ? "text-amber-500" : "text-gray-300"}`}>★</button>)}</div>
-      <textarea className={inputCls + " h-auto py-2.5"} rows={2} value={reviewText} onChange={(e) => setReviewText(e.target.value)}
-        placeholder="How was the product and the seller?" />
-      <button className={btnPrimary}>Submit review</button>
-    </form>}
-    {data.hasReview && <p className="text-sm text-muted">✓ You reviewed this order. Thanks!</p>}
+    {/* Two-way blind reviews after completion */}
+    {o.status === "completed" && (() => {
+      const rs = data.reviewState || {};
+      const mine = data.myReview;
+      const theirs = data.counterpartReview;
+      const endpoint = data.isBuyer ? `/api/orders/${id}/review` : `/api/orders/${id}/buyer-review`;
+      const showForm = !mine || editingReview;
+      return <section className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-5 space-y-4">
+        <h2 className="font-bold text-lg">{data.isBuyer ? "Review the seller" : "Review the buyer"}</h2>
+        {!rs.revealed && <p className="rounded-lg bg-brand-50 px-4 py-3 text-[13px] text-gray-700">
+          Reviews are <strong>blind</strong>: neither side sees the other&apos;s review until
+          <strong> both</strong> of you submit, or 7 days after completion
+          {rs.revealAt ? <> (<strong>{formatFull(rs.revealAt)}</strong> Lagos time)</> : ""}.
+          This keeps reviews honest — no revenge reviews.
+          {mine && !editingReview && <> You can still edit yours until they are revealed.</>}
+        </p>}
+        {mine && !editingReview && <div className="space-y-1.5">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">Your review
+            <Stars rating={mine.rating} /><strong>{mine.rating}/5</strong>
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${rs.revealed ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-600"}`}>
+              {rs.revealed ? "Revealed" : "Hidden for now"}</span></p>
+          {mine.tags?.length > 0 && <p className="flex flex-wrap gap-1.5">{mine.tags.map((t: string) =>
+            <span key={t} className="rounded-full bg-brand-50 px-2.5 py-1 text-[12px] font-medium text-brand-700">{t}</span>)}</p>}
+          {mine.text && <p className="vm-wrap text-gray-700">“{mine.text}”</p>}
+          {!rs.revealed && <button className={btnGhost} onClick={() => setEditingReview(true)}>Edit my review</button>}
+        </div>}
+        {showForm && <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true);
+            try { await api(endpoint, { method: mine ? "PATCH" : "POST",
+                body: JSON.stringify({ rating, text: reviewText, tags: reviewTags }) });
+              setEditingReview(false); await load(); }
+            catch (err: any) { alert(err.message); }
+            setBusy(false); }}>
+          <div className="text-3xl">{[1, 2, 3, 4, 5].map((n) =>
+            <button type="button" key={n} aria-label={`${n} stars`} onClick={() => setRating(n)}
+              className={`inline-flex h-11 w-11 items-center justify-center ${n <= rating ? "text-amber-500" : "text-gray-300"}`}>★</button>)}</div>
+          {data.isSeller && <div>
+            <p className={labelCls}>How was this buyer? (optional)</p>
+            <div className="flex flex-wrap gap-2">{BUYER_REVIEW_TAGS.map((t) => {
+              const on = reviewTags.includes(t);
+              return <button type="button" key={t} aria-pressed={on}
+                onClick={() => setReviewTags(on ? reviewTags.filter((x) => x !== t) : [...reviewTags, t].slice(0, 4))}
+                className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 py-2 text-sm font-medium ${on ? "border-brand-600 bg-brand-600 text-white" : "border-gray-300 bg-white text-gray-700"}`}>{t}</button>;
+            })}</div></div>}
+          <textarea className={inputCls + " h-auto py-2.5"} rows={2} value={reviewText}
+            onChange={(e) => setReviewText(e.target.value)}
+            placeholder={data.isBuyer ? "How was the product and the seller?" : "Did the buyer show up on time and pay as agreed? (optional)"} />
+          <div className="flex flex-wrap gap-2.5">
+            <button disabled={busy} className={btnPrimary}>{mine ? "Save changes" : "Submit review"}</button>
+            {editingReview && <button type="button" className={btnGhost} onClick={() => setEditingReview(false)}>Cancel</button>}
+          </div>
+        </form>}
+        {rs.revealed && theirs && <div className="border-t border-line pt-4 space-y-1.5">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            {data.isBuyer ? "Seller's review of you" : "Buyer's review of your store"}
+            <Stars rating={theirs.rating} /><strong>{theirs.rating}/5</strong></p>
+          {theirs.tags?.length > 0 && <p className="flex flex-wrap gap-1.5">{theirs.tags.map((t: string) =>
+            <span key={t} className="rounded-full bg-brand-50 px-2.5 py-1 text-[12px] font-medium text-brand-700">{t}</span>)}</p>}
+          {theirs.text && <p className="vm-wrap text-gray-700">“{theirs.text}”</p>}
+          <p className="text-[12px] text-muted">{formatRelative(theirs.createdAt)}</p>
+        </div>}
+        {rs.revealed && !theirs && <p className="border-t border-line pt-4 text-sm text-muted">
+          The {data.isBuyer ? "seller" : "buyer"} did not leave a review for this order.</p>}
+      </section>;
+    })()}
   </div>;
 }

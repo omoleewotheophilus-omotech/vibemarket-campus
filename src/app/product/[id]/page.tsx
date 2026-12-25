@@ -4,6 +4,7 @@ import { formatNaira } from "@/lib/types";
 import { SITE_URL, abs, metaDescription, ogImageFor } from "@/lib/seo";
 import JsonLd from "@/components/JsonLd";
 import ProductDetail from "@/components/ProductDetail";
+import { visibleReviews } from "@/lib/trust";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ async function load(id: string) {
   if (!p) return null;
   const store = db.stores.find((s) => s.id === p.storeId);
   const campus = db.campuses.find((c) => c.id === p.campusId);
-  const reviews = db.reviews.filter((r) => r.productId === p.id);
+  const reviews = visibleReviews(db, db.reviews.filter((r) => r.productId === p.id));
   return { p, store, campus, reviews };
 }
 

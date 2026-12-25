@@ -1,4 +1,4 @@
-import type { DB, Review } from "./types";
+import type { BuyerReview, DB, Order, Review } from "./types";
 
 /** Review weighting: a verified-order review counts twice a customer review
  *  left via a seller's shareable link. Shown in small print wherever the
@@ -16,6 +16,68 @@ export function reviewSummary(reviews: Review[]): ReviewSummary {
   return {
     rating: wsum ? Math.round((reviews.reduce((a, r) => a + r.rating * reviewWeight(r), 0) / wsum) * 10) / 10 : null,
     total: reviews.length, verifiedCount: verified.length, customerCount: customer.length,
+  };
+}
+
+/* ---------- two-way blind reviews ----------
+ * After a completed order, buyer reviews seller and seller reviews buyer.
+ * Neither side sees the other's review (or its effect on ratings) until
+ * BOTH have submitted OR 7 days after completion, whichever comes first.
+ * This prevents revenge reviews. Customer-link reviews and legacy
+ * verified-order reviews (blind undefined) stay visible immediately. */
+export const REVIEW_REVEAL_MS = 7 * 86_400_000;
+
+export function orderCompletedAt(order: Order): string | null {
+  const entry = [...(order.statusHistory || [])].reverse()
+    .find((h) => h.status === "completed");
+  return entry?.at || (order.status === "completed" ? order.updatedAt : null);
+}
+/** When blind reviews for this order auto-reveal (completedAt + 7 days). */
+export function reviewRevealAt(order: Order): string | null {
+  const done = orderCompletedAt(order);
+  if (!done) return null;
+  const ms = Date.parse(done);
+  return Number.isFinite(ms) ? new Date(ms + REVIEW_REVEAL_MS).toISOString() : null;
+}
+export const sellerReviewFor = (db: DB, orderId: string) =>
+  db.reviews.find((r) => r.orderId === orderId && r.kind !== "customer");
+export const buyerReviewFor = (db: DB, orderId: string) =>
+  (db.buyerReviews || []).find((r) => r.orderId === orderId);
+
+/** True once both sides submitted or the 7-day window has passed. */
+export function orderReviewsRevealed(db: DB, order: Order, nowMs: number = Date.now()): boolean {
+  if (sellerReviewFor(db, order.id) && buyerReviewFor(db, order.id)) return true;
+  const at = reviewRevealAt(order);
+  return !!at && nowMs >= Date.parse(at);
+}
+/** Is this buyer->seller review public/counted yet? */
+export function isReviewVisible(db: DB, r: Review, nowMs: number = Date.now()): boolean {
+  if (r.kind === "customer" || !r.blind) return true;
+  if (r.revealedAt) return true;
+  const order = r.orderId ? db.orders.find((o) => o.id === r.orderId) : undefined;
+  return order ? orderReviewsRevealed(db, order, nowMs) : true;
+}
+/** Is this seller->buyer review revealed to the buyer / counted yet? */
+export function isBuyerReviewRevealed(db: DB, r: BuyerReview, nowMs: number = Date.now()): boolean {
+  if (r.revealedAt) return true;
+  const order = db.orders.find((o) => o.id === r.orderId);
+  return order ? orderReviewsRevealed(db, order, nowMs) : false;
+}
+/** Public store/product reviews only — blind order reviews excluded. */
+export const visibleReviews = (db: DB, reviews: Review[], nowMs: number = Date.now()) =>
+  reviews.filter((r) => isReviewVisible(db, r, nowMs));
+
+export interface BuyerRating { rating: number | null; count: number; isNewBuyer: boolean }
+/** Buyer rating from REVEALED seller reviews only. Seller-facing and
+ *  self-facing only — never shown on public storefronts/product pages. */
+export function buyerRating(db: DB, buyerId: string, nowMs: number = Date.now()): BuyerRating {
+  const mine = (db.buyerReviews || []).filter((r) => r.buyerId === buyerId
+    && isBuyerReviewRevealed(db, r, nowMs));
+  return {
+    rating: mine.length
+      ? Math.round((mine.reduce((a, r) => a + r.rating, 0) / mine.length) * 10) / 10
+      : null,
+    count: mine.length, isNewBuyer: mine.length === 0,
   };
 }
 

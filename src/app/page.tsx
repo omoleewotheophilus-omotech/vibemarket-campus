@@ -2,7 +2,7 @@ import Link from "next/link";
 import { readDB } from "@/lib/db";
 import { CATEGORIES } from "@/lib/types";
 import { EmptyState, ProductCard, Section, StoreCard, productGrid } from "@/components/ui";
-import { publicSellerResponse } from "@/lib/trust";
+import { publicSellerResponse, visibleReviews } from "@/lib/trust";
 import HeroSearch from "@/components/HeroSearch";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, SITE_DESCRIPTION, abs } from "@/lib/seo";
@@ -30,7 +30,7 @@ export default async function Home() {
   const db = await readDB();
   const enrich = (p: (typeof db.products)[number]) => {
     const store = db.stores.find((s) => s.id === p.storeId);
-    const reviews = db.reviews.filter((r) => r.productId === p.id);
+    const reviews = visibleReviews(db, db.reviews.filter((r) => r.productId === p.id));
     return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
       storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
       reviewCount: reviews.length,

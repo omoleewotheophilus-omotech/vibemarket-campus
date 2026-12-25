@@ -427,6 +427,127 @@ if (CLAIM) {
   check("store reliability counts completed orders", r.data.store.reliability.completedOrders >= 2, JSON.stringify(r.data.store.reliability));
 }
 
+
+// --- two-way blind reviews (seller reviews buyer) ---
+{
+  // buyer already reviewed seller on 2 completed orders; seller has not
+  // reviewed the buyer yet, so those verified reviews are still blind.
+  r = await anon(`/api/stores/${store.slug}`);
+  check("blind verified reviews not public or counted",
+    r.data.store.verifiedReviewCount === 0 && r.data.reviews.length === 0,
+    JSON.stringify(r.data.store));
+  r = await seller(`/api/orders/${order.id}`);
+  check("seller sees New buyer before any revealed buyer review",
+    r.data.order.buyerRating?.isNewBuyer === true && r.data.order.buyerRating?.count === 0,
+    JSON.stringify(r.data.order.buyerRating));
+  check("blind state: seller cannot see buyer review content",
+    r.data.reviewState?.revealed === false && r.data.reviewState?.buyerReviewed === true
+    && r.data.counterpartReview === null && r.data.myReview === null,
+    JSON.stringify(r.data.reviewState));
+  r = await buyer(`/api/orders/${order.id}`);
+  check("buyer sees own blind review, not seller's",
+    !!r.data.myReview && r.data.myReview.revealed === false && r.data.counterpartReview === null);
+  r = await buyer("/api/me/buyer-reviews");
+  check("buyer profile: no leaked blind reviews",
+    r.data.buyerRating.count === 0 && r.data.reviews.length === 0, JSON.stringify(r.data.buyerRating));
+  // permissions
+  r = await buyer(`/api/orders/${order.id}/buyer-review`, { method: "POST", body: { rating: 5 } });
+  check("buyer cannot review themselves (403)", r.status === 403, `got ${r.status}`);
+  r = await seller2(`/api/orders/${order.id}/buyer-review`, { method: "POST", body: { rating: 5 } });
+  check("non-order seller cannot review buyer (404)", r.status === 404, `got ${r.status}`);
+  r = await buyerB(`/api/orders/${order.id}/buyer-review`, { method: "POST", body: { rating: 5 } });
+  check("third user cannot review buyer (404)", r.status === 404, `got ${r.status}`);
+  // seller reviews buyer on first order -> both submitted -> reveal
+  r = await seller(`/api/orders/${order.id}/buyer-review`, { method: "POST",
+    body: { rating: 5, text: "Showed up on time, paid as agreed", tags: ["Showed up on time", "Paid as agreed", "Bogus tag"] } });
+  check("seller reviews buyer after completion", r.status === 201 && r.data.revealed === true, JSON.stringify(r.data));
+  check("invalid buyer-review tags filtered", JSON.stringify(r.data.review.tags) === JSON.stringify(["Showed up on time", "Paid as agreed"]));
+  r = await seller(`/api/orders/${order.id}/buyer-review`, { method: "POST", body: { rating: 1 } });
+  check("duplicate buyer review blocked (409)", r.status === 409, `got ${r.status}`);
+  r = await seller(`/api/orders/${order.id}/buyer-review`, { method: "PATCH", body: { rating: 1 } });
+  check("no editing buyer review after reveal (409)", r.status === 409, `got ${r.status}`);
+  r = await buyer(`/api/orders/${order.id}/review`, { method: "PATCH", body: { rating: 1, text: "revenge" } });
+  check("no editing seller review after reveal (409)", r.status === 409, `got ${r.status}`);
+  r = await buyer("/api/me/buyer-reviews");
+  check("buyer sees revealed seller review in profile",
+    r.data.buyerRating.rating === 5 && r.data.buyerRating.count === 1
+    && r.data.reviews[0]?.text.includes("paid as agreed"), JSON.stringify(r.data.buyerRating));
+  r = await buyer("/api/notifications");
+  check("buyer notified when review about them revealed",
+    r.data.notifications.some((n) => /review about you is now visible/i.test(n.title)));
+  r = await seller("/api/notifications");
+  check("seller prompted to review buyer on completion",
+    r.data.notifications.some((n) => /review the buyer/i.test(n.title)));
+  // second completed order (POD): seller reviews buyer 4 -> aggregate 4.5/2
+  r = await seller("/api/orders?as=seller");
+  const otherCompleted = r.data.orders.find((o) => o.status === "completed" && o.id !== order.id);
+  check("seller order list shows buyer rating + review prompt",
+    !!otherCompleted && otherCompleted.needsMyReview === true && otherCompleted.buyerRating?.count === 1,
+    JSON.stringify(otherCompleted?.buyerRating));
+  r = await seller(`/api/orders/${otherCompleted.id}/buyer-review`, { method: "POST",
+    body: { rating: 4, text: "Good buyer", tags: ["Respectful"] } });
+  check("seller reviews buyer on POD order", r.status === 201 && r.data.revealed === true);
+  r = await buyer("/api/me/buyer-reviews");
+  check("buyer rating aggregate maths (5+4)/2=4.5",
+    r.data.buyerRating.rating === 4.5 && r.data.buyerRating.count === 2, JSON.stringify(r.data.buyerRating));
+  r = await anon(`/api/stores/${store.slug}`);
+  check("revealed verified reviews now public + counted",
+    r.data.store.verifiedReviewCount === 2 && r.data.reviews.length === 2, JSON.stringify(r.data.store));
+  check("buyer reviews never on public storefront",
+    !JSON.stringify(r.data).includes("Showed up on time, paid as agreed"));
+  // cancelled/rejected order: no reviews either way
+  r = await buyer("/api/orders", { method: "POST", body: { productId: product.id, quantity: 1,
+    buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection",
+    paymentMethod: "pay_before_delivery", idempotencyKey: `twoway-reject-${stamp}` } });
+  const rejectedOrder = r.data.order;
+  await seller(`/api/orders/${rejectedOrder.id}`, { method: "PATCH", body: { status: "rejected", rejectionReason: "Out of stock" } });
+  r = await seller(`/api/orders/${rejectedOrder.id}/buyer-review`, { method: "POST", body: { rating: 1 } });
+  check("no buyer review for rejected order (409)", r.status === 409, `got ${r.status}`);
+  r = await buyer(`/api/orders/${rejectedOrder.id}/review`, { method: "POST", body: { rating: 1 } });
+  check("no seller review for rejected order (409)", r.status === 409, `got ${r.status}`);
+  // seller-first blind review: hidden + editable until buyer submits
+  r = await seller("/api/products", { method: "POST", body: { name: `TwoWay Item ${stamp}`, price: 3000, category: "Other", stock: 3, images: [], isAvailable: true } });
+  const twProduct = r.data.product;
+  r = await buyer("/api/orders", { method: "POST", body: { productId: twProduct.id, quantity: 1,
+    buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection",
+    paymentMethod: "pay_before_delivery", idempotencyKey: `twoway-blind-${stamp}` } });
+  const twOrder = r.data.order;
+  await seller(`/api/orders/${twOrder.id}`, { method: "PATCH", body: { status: "accepted" } });
+  await seller(`/api/orders/${twOrder.id}`, { method: "PATCH", body: { status: "ready_for_collection" } });
+  await buyer(`/api/orders/${twOrder.id}`, { method: "PATCH", body: { status: "completed" } });
+  r = await seller(`/api/orders/${twOrder.id}/buyer-review`, { method: "POST", body: { rating: 3, text: "A bit late", tags: ["Late"] } });
+  check("seller-first buyer review stays blind", r.status === 201 && r.data.revealed === false);
+  r = await buyer(`/api/orders/${twOrder.id}`);
+  check("buyer cannot see blind seller review content",
+    r.data.counterpartReview === null && r.data.reviewState.revealed === false
+    && !JSON.stringify(r.data).includes("A bit late"));
+  r = await buyer("/api/me/buyer-reviews");
+  check("blind buyer review excluded from aggregate", r.data.buyerRating.count === 2);
+  r = await seller(`/api/orders/${twOrder.id}/buyer-review`, { method: "PATCH", body: { rating: 2, text: "Very late", tags: ["Late", "Hard to reach"] } });
+  check("seller can edit buyer review while blind", r.status === 200 && r.data.review.rating === 2);
+  r = await buyer(`/api/orders/${twOrder.id}/review`, { method: "POST", body: { rating: 5, text: "Good product" } });
+  check("buyer submitting reveals both reviews", r.status === 201 && r.data.revealed === true);
+  r = await buyer("/api/me/buyer-reviews");
+  check("aggregate after reveal (5+4+2)/3=3.7",
+    r.data.buyerRating.rating === 3.7 && r.data.buyerRating.count === 3, JSON.stringify(r.data.buyerRating));
+  // conversation header data for seller
+  r = await seller(`/api/conversations/${convId}`);
+  check("seller conversation shows buyer rating", r.data.conversation.buyerRating?.count === 3,
+    JSON.stringify(r.data.conversation.buyerRating));
+  r = await buyer(`/api/conversations/${convId}`);
+  check("buyer conversation does not expose buyerRating field", !r.data.conversation.buyerRating);
+  // admin: buyer reviews listed + removable
+  if (CLAIM) {
+    r = await admin("/api/admin/reviews");
+    const br = r.data.reviews.find((x) => x.direction === "seller_to_buyer");
+    check("admin sees seller-to-buyer reviews", !!br && br.kind === "buyer_review");
+    r = await admin(`/api/admin/reviews/${br.id}`, { method: "DELETE", body: { reason: "E2E moderation" } });
+    check("admin removes buyer review", r.status === 200);
+    r = await buyer("/api/me/buyer-reviews");
+    check("removed buyer review leaves aggregate", r.data.buyerRating.count === 2, JSON.stringify(r.data.buyerRating));
+  }
+}
+
 // --- shareable review links ---
 {
   r = await anon(`/api/review-store/${store.slug}`);

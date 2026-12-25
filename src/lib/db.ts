@@ -28,6 +28,7 @@ function ensureSeed(db: DB): DB {
   db.auditLog = db.auditLog || []; db.settings = db.settings || {};
   db.conversations = db.conversations || []; db.messages = db.messages || [];
   db.pushSubscriptions = db.pushSubscriptions || [];
+  db.buyerReviews = db.buyerReviews || [];
   db.analyticsEvents = db.analyticsEvents || [];
   return db;
 }

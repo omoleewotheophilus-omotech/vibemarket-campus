@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/lib/client";
-import { EmptyState, ProductCard, productGrid } from "@/components/ui";
+import { BuyerRatingLine, EmptyState, ProductCard, Stars, productGrid } from "@/components/ui";
+import { formatRelative } from "@/lib/time";
 import { InstallAppButton } from "@/components/Chrome";
 import { PushSettingsCard } from "@/components/PushNotifications";
 
@@ -12,6 +13,7 @@ export default function Profile() {
   const [me, setMe] = useState<any>(null);
   const [campuses, setCampuses] = useState<any[]>([]);
   const [recent, setRecent] = useState<any[]>([]);
+  const [buyerReviews, setBuyerReviews] = useState<any>(null);
   const [form, setForm] = useState({ name: "", phone: "", campusId: "lasustech", avatarUrl: "" });
   const [pw, setPw] = useState({ current: "", next: "" });
   const [msg, setMsg] = useState(""); const [error, setError] = useState("");
@@ -23,6 +25,7 @@ export default function Profile() {
       setMe(d); setForm({ name: d.user.name, phone: d.user.phone || "", campusId: d.user.campusId, avatarUrl: d.user.avatarUrl || "" });
     }).catch(() => router.push("/login"));
     api("/api/me/recently-viewed").then((d) => setRecent(d.products)).catch(() => {});
+    api("/api/me/buyer-reviews").then(setBuyerReviews).catch(() => {});
   }, [router]);
   if (!me) return <p className="py-16 text-center text-muted">Loading your account…</p>;
   const user = me.user;
@@ -89,6 +92,30 @@ export default function Profile() {
           onClick={async () => { await api("/api/auth/logout", { method: "POST", body: "{}" }); router.push("/"); router.refresh(); }}>Log out</button>
       </div>
     </form>
+
+    <section className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6">
+      <h2 className="text-lg font-bold">Reviews about you</h2>
+      <p className="mt-1 text-sm text-muted">Sellers rate buyers after completed orders. Reviews stay hidden until both sides submit or 7 days pass, and only sellers you order from can see your buyer rating — it is never public.</p>
+      {buyerReviews ? <>
+        <p className="mt-3"><BuyerRatingLine rating={buyerReviews.buyerRating} /></p>
+        {buyerReviews.reliability && <p className="mt-1 text-[13px] text-muted">
+          Completed orders: <strong className="text-ink">{buyerReviews.reliability.completedOrders}</strong>
+          {buyerReviews.reliability.noShows > 0 && <> · <span className="font-medium text-amber-800">{buyerReviews.reliability.noShows} no-show{buyerReviews.reliability.noShows === 1 ? "" : "s"} reported</span></>}
+        </p>}
+        {buyerReviews.reviews?.length > 0
+          ? <div className="mt-4 space-y-3">{buyerReviews.reviews.map((r: any) =>
+              <div key={r.id} className="rounded-lg border border-line p-3.5">
+                <p className="flex flex-wrap items-center gap-2 text-sm">
+                  <Stars rating={r.rating} /><strong>{r.rating}/5</strong>
+                  <span className="text-muted">from {r.storeName || r.sellerName}</span></p>
+                {r.tags?.length > 0 && <p className="mt-1.5 flex flex-wrap gap-1.5">{r.tags.map((t: string) =>
+                  <span key={t} className="rounded-full bg-brand-50 px-2.5 py-1 text-[12px] font-medium text-brand-700">{t}</span>)}</p>}
+                {r.text && <p className="vm-wrap mt-1.5 text-gray-700">“{r.text}”</p>}
+                <p className="mt-1 text-[12px] text-muted">{formatRelative(r.createdAt)}</p>
+              </div>)}</div>
+          : <p className="mt-3 text-sm text-muted">No seller reviews yet. Complete an order and show up on time — good buyer reviews help sellers trust you faster.</p>}
+      </> : <p className="mt-3 text-sm text-muted">Loading your buyer reviews…</p>}
+    </section>
 
     <PushSettingsCard seller={user.role === "seller"} />
 

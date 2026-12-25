@@ -13,6 +13,7 @@ export default function Admin() {
   const [role, setRole] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const [data, setData] = useState<any>({});
+  const [reviewFilter, setReviewFilter] = useState<"all" | "seller" | "buyer">("all");
   const isFull = role === "full_admin";
 
   const load = useCallback(async () => {
@@ -254,21 +255,34 @@ export default function Admin() {
           {card("Open reports", a.trust.openReports)}
           {card("Disputed orders", a.trust.disputedOrders)}
           {card("No-show reports", a.trust.noShows)}
-          {card("Reviews", a.trust.verifiedReviews + a.trust.customerReviews,
-            `${a.trust.verifiedReviews} verified order · ${a.trust.customerReviews} customer`)}
+          {card("Reviews", a.trust.verifiedReviews + a.trust.customerReviews + (a.trust.buyerReviews || 0),
+            `${a.trust.verifiedReviews} verified order · ${a.trust.customerReviews} customer · ${a.trust.buyerReviews || 0} seller→buyer${a.trust.blindReviews ? ` · ${a.trust.blindReviews} blind pending` : ""}`)}
         </div>
         <p className="text-[13px] text-muted">{a.note}</p>
       </div>;
     })()}
 
     {tab === "Reviews" && <div className="mt-2 space-y-3">
-      {(data.reviews || []).length === 0 && <p className="text-muted">No reviews yet.</p>}
-      {(data.reviews || []).map((r: any) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
+      <div className="inline-flex flex-wrap rounded-full border border-gray-200 bg-white p-1 text-sm font-semibold">
+        {([["all", "All reviews"], ["seller", "Reviews of sellers"], ["buyer", "Reviews of buyers"]] as const).map(([k, label]) =>
+          <button key={k} onClick={() => setReviewFilter(k)}
+            className={`inline-flex min-h-[44px] items-center rounded-full px-4 py-2 ${reviewFilter === k ? "bg-brand-600 text-white" : "text-gray-600"}`}>{label}</button>)}
+      </div>
+      {(data.reviews || []).filter((r: any) => reviewFilter === "all"
+        || (reviewFilter === "buyer" ? r.direction === "seller_to_buyer" : r.direction !== "seller_to_buyer")).length === 0
+        && <p className="text-muted">No reviews in this view yet.</p>}
+      {(data.reviews || []).filter((r: any) => reviewFilter === "all"
+        || (reviewFilter === "buyer" ? r.direction === "seller_to_buyer" : r.direction !== "seller_to_buyer"))
+        .map((r: any) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-center gap-2"><Stars rating={r.rating} /><ReviewKindBadge kind={r.kind} />
-          <span className="font-bold">{r.storeName}</span>
+          {r.blind && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">Blind — not revealed yet</span>}
+          <span className="font-bold">{r.direction === "seller_to_buyer" ? `Buyer: ${r.buyerName}` : r.storeName}</span>
           {r.productName && <span className="text-sm text-muted">· {r.productName}</span>}</div>
+        {r.tags?.length > 0 && <p className="mt-1.5 flex flex-wrap gap-1.5">{r.tags.map((t: string) =>
+          <span key={t} className="rounded-full bg-brand-50 px-2.5 py-1 text-[12px] font-medium text-brand-700">{t}</span>)}</p>}
         {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
-        <p className="mt-1 text-[12px] text-muted">By {r.buyerName} · {formatRelative(r.createdAt)}</p>
+        <p className="mt-1 text-[12px] text-muted">{r.direction === "seller_to_buyer"
+          ? `By seller ${r.sellerName} (${r.storeName})` : `By ${r.buyerName}`} · {formatRelative(r.createdAt)}</p>
         <div className="mt-3">
           <button className={danger}
             onClick={() => act(() => del(`/api/admin/reviews/${r.id}`), "Remove this review permanently? This is recorded in the audit log.")}>

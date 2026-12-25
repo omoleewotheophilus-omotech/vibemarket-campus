@@ -4,8 +4,8 @@ import { mutate, readDB } from "@/lib/db";
 import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
 import { emailVerificationEnabled, passwordResetEmail, sendMail, verificationEmail } from "@/lib/mail";
 import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
-import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
-import { publicSellerResponse, reliability, reviewSummary, sellerResponse } from "@/lib/trust";
+import { BUYER_REVIEW_TAGS, CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
+import { buyerRating, buyerReviewFor, isBuyerReviewRevealed, isReviewVisible, orderReviewsRevealed, publicSellerResponse, reliability, reviewRevealAt, reviewSummary, sellerResponse, visibleReviews } from "@/lib/trust";
 
 export const dynamic = "force-dynamic";
 const now = () => new Date().toISOString();
@@ -62,7 +62,7 @@ function notify(db: DB, userId: string, title: string, message: string, link?: s
 }
 const publicStore = (s: Store) => ({ ...s });
 function enrichStore(db: DB, s: Store) {
-  const summary = reviewSummary(db.reviews.filter((r) => r.storeId === s.id));
+  const summary = reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === s.id)));
   return { ...publicStore(s), rating: summary.rating, reviewCount: summary.total,
     verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
     reliability: reliability(db, s.ownerId),
@@ -71,9 +71,9 @@ function enrichStore(db: DB, s: Store) {
 }
 function enrichProduct(db: DB, p: Product) {
   const store = db.stores.find((s) => s.id === p.storeId);
-  const reviews = db.reviews.filter((r) => r.productId === p.id);
+  const reviews = visibleReviews(db, db.reviews.filter((r) => r.productId === p.id));
   const summary = reviewSummary(reviews);
-  const storeSummary = store ? reviewSummary(db.reviews.filter((r) => r.storeId === store.id)) : null;
+  const storeSummary = store ? reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))) : null;
   return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
     storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
     reviewCount: summary.total, rating: summary.rating,
@@ -87,6 +87,52 @@ const publicReview = (db: DB, r: DB["reviews"][number]) => ({
   ...r, kind: r.kind || "verified_order",
   buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer",
 });
+const publicBuyerReview = (db: DB, r: DB["buyerReviews"][number]) => ({
+  ...r, kind: "buyer_review" as const,
+  sellerName: r.sellerName || db.users.find((u) => u.id === r.sellerId)?.name || "Seller",
+  buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer",
+  storeName: db.stores.find((s) => s.id === r.storeId)?.name || "",
+});
+/** Reveal both blind reviews for an order (inside a mutate): stamps
+ *  revealedAt and notifies each party about the review ABOUT them.
+ *  Returns true if anything was newly revealed. */
+function revealOrderReviews(db: DB, o: Order): boolean {
+  const sellerRev = db.reviews.find((r) => r.orderId === o.id && r.kind !== "customer" && r.blind && !r.revealedAt);
+  const buyerRev = (db.buyerReviews || []).find((r) => r.orderId === o.id && !r.revealedAt);
+  if (!sellerRev && !buyerRev) return false;
+  if (sellerRev) sellerRev.revealedAt = now();
+  if (buyerRev) buyerRev.revealedAt = now();
+  if (buyerRev) notify(db, o.buyerId, "A seller review about you is now visible",
+    `The seller of order ${o.reference} (${o.productName}) reviewed you as a buyer. See it in your profile under "Reviews about you".`,
+    "/profile", "A seller review about you is now visible on VibeMarket.");
+  if (sellerRev) notify(db, o.sellerId, "A buyer review about your store is now visible",
+    `The buyer of order ${o.reference} (${o.productName}) left a verified-order review. It now counts in your store rating.`,
+    `/orders/${o.id}`, "A buyer review about your store is now visible.");
+  return true;
+}
+/** Lazy 7-day reveal sweep: cheap read first, writes only when a reveal
+ *  is actually due. Called on order/profile/message/admin reads so the
+ *  reveal + notification happen without a cron job. */
+async function sweepReviewReveals() {
+  const db = await readDB();
+  const due = db.orders.some((o) => o.status === "completed" && orderReviewsRevealed(db, o) &&
+    (db.reviews.some((r) => r.orderId === o.id && r.blind && !r.revealedAt) ||
+     (db.buyerReviews || []).some((r) => r.orderId === o.id && !r.revealedAt)));
+  if (!due) return;
+  await mutate((db2) => {
+    for (const o of db2.orders)
+      if (o.status === "completed" && orderReviewsRevealed(db2, o)) revealOrderReviews(db2, o);
+  });
+}
+/** Prompt both sides to review each other when an order completes. */
+function promptReviews(db: DB, o: Order) {
+  notify(db, o.sellerId, "Order completed — review the buyer",
+    `Order ${o.reference} (${o.productName}) is completed. Rate the buyer: did they show up and pay as agreed? Reviews stay hidden until both sides submit or 7 days pass.`,
+    `/orders/${o.id}`, `Order completed. Tap to review the buyer.`);
+  notify(db, o.buyerId, "Order completed — review the seller",
+    `Order ${o.reference} (${o.productName}) is completed. Rate the seller. Reviews stay hidden until both sides submit or 7 days pass.`,
+    `/orders/${o.id}`, `Order completed. Tap to review the seller.`);
+}
 /** 4-digit handover code, derived from order id + version + server secret.
  *  Never stored; only ever returned to the buyer of that order. */
 function handoverCode(o: Order): string {
@@ -180,7 +226,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const related = db.products.filter((x) => x.id !== p.id && x.category === p.category && x.isAvailable)
         .slice(0, 8).map((x) => enrichProduct(db, x));
       return ok({ product: enrichProduct(db, p), store: store ? enrichStore(db, store) : null, related,
-        reviews: db.reviews.filter((r) => r.productId === p.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => publicReview(db, r)),
+        reviews: visibleReviews(db, db.reviews.filter((r) => r.productId === p.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => publicReview(db, r)),
         savedByMe: user ? db.savedProducts.some((s) => s.userId === user.id && s.productId === p.id) : false });
     }
     if (parts[0] === "products" && parts[2] === "view" && method === "POST") {
@@ -205,7 +251,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       if (!store) return err("Store not found", 404);
       return ok({ store: enrichStore(db, store),
         products: db.products.filter((p) => p.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((p) => enrichProduct(db, p)),
-        reviews: db.reviews.filter((r) => r.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => publicReview(db, r)) });
+        reviews: visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => publicReview(db, r)) });
     }
 
     // ---------- analytics beacon (public pages only, privacy-respecting) ----------
@@ -267,7 +313,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const mine = user ? db.reviews.find((r) => r.storeId === store.id &&
         r.buyerId === user.id && r.kind === "customer") : undefined;
       return ok({ store: enrichStore(db, store),
-        reviews: db.reviews.filter((r) => r.storeId === store.id)
+        reviews: visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50)
           .map((r) => publicReview(db, r)),
         me: user ? { id: user.id, name: user.name, emailVerified: isEmailVerified(user),
@@ -566,7 +612,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const products = db.products.filter((p) => p.sellerId === user.id);
       const orders = db.orders.filter((o) => o.sellerId === user.id);
       const store = db.stores.find((s) => s.ownerId === user.id) || null;
-      const summary = store ? reviewSummary(db.reviews.filter((r) => r.storeId === store.id)) : null;
+      const summary = store ? reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))) : null;
       return ok({ store, stats: {
         totalProducts: products.length, availableProducts: products.filter((p) => p.isAvailable).length,
         totalOrders: orders.length, pendingOrders: orders.filter((o) => o.status === "pending_acceptance").length,
@@ -616,23 +662,49 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       return ok(result, result.duplicate ? 200 : 201);
     }
     if (route === "orders" && method === "GET") {
+      await sweepReviewReveals();
       const db = await readDB();
       const asSeller = q.get("as") === "seller";
       const list = db.orders.filter((o) => asSeller ? o.sellerId === user.id : o.buyerId === user.id)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      return ok({ orders: list.map((o) => ({ ...publicOrder(o, user.id), paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined, storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
+      return ok({ orders: list.map((o) => ({ ...publicOrder(o, user.id),
+        paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined,
+        storeName: db.stores.find((s) => s.id === o.storeId)?.name || "",
+        // Buyer rating is seller-facing only (never public).
+        buyerRating: asSeller ? buyerRating(db, o.buyerId) : undefined,
+        needsMyReview: o.status === "completed" && (asSeller
+          ? !buyerReviewFor(db, o.id)
+          : !db.reviews.some((r) => r.orderId === o.id && r.kind !== "customer")) })) });
     }
     if (parts[0] === "orders" && parts.length === 2 && method === "GET") {
+      await sweepReviewReveals();
       const db = await readDB();
       const o = db.orders.find((x) => x.id === parts[1]);
       if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return err("Order not found", 404);
       const store = db.stores.find((s) => s.id === o.storeId);
+      const isBuyer = o.buyerId === user.id;
+      const revealed = o.status === "completed" && orderReviewsRevealed(db, o);
+      const sellerRev = db.reviews.find((r) => r.orderId === o.id && r.kind !== "customer");
+      const buyerRev = buyerReviewFor(db, o.id);
       return ok({ order: { ...publicOrder(o, user.id), storeName: store?.name || "",
         storeSlug: store?.slug || "", storeVerified: !!store?.verified,
         sellerReliability: reliability(db, o.sellerId), buyerReliability: reliability(db, o.buyerId),
+        buyerRating: buyerRating(db, o.buyerId),
         sellerCompletedOrders: db.orders.filter((x) => x.sellerId === o.sellerId && x.status === "completed").length },
-        isBuyer: o.buyerId === user.id, isSeller: o.sellerId === user.id,
-        hasReview: db.reviews.some((r) => r.orderId === o.id) });
+        isBuyer, isSeller: o.sellerId === user.id,
+        hasReview: !!sellerRev, hasBuyerReview: !!buyerRev,
+        // Blind reviews: author sees their own; the other party sees
+        // content only after reveal. Existence flags carry no content.
+        reviewState: { revealed, revealAt: reviewRevealAt(o),
+          buyerReviewed: !!sellerRev, sellerReviewed: !!buyerRev },
+        myReview: isBuyer
+          ? (sellerRev ? { ...publicReview(db, sellerRev), revealed } : null)
+          : (buyerRev ? { ...publicBuyerReview(db, buyerRev), revealed } : null),
+        counterpartReview: revealed
+          ? (isBuyer
+              ? (buyerRev ? publicBuyerReview(db, buyerRev) : null)
+              : (sellerRev ? publicReview(db, sellerRev) : null))
+          : null });
     }
     if (parts[0] === "orders" && parts.length === 2 && method === "PATCH") {
       const result = await mutate((db) => {
@@ -689,6 +761,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           notify(db, o.buyerId, "Order accepted — pay on delivery",
             `Seller accepted order ${o.reference}. Delivery fee: ₦${(o.deliveryFee || 0).toLocaleString("en-NG")}, total to pay at meetup: ₦${o.total.toLocaleString("en-NG")}.${o.meetup ? ` Proposed meetup: ${o.meetup.place}. Confirm it on the order page.` : " Agree a meetup place and time on the order page."}`,
             `/orders/${o.id}`, `Seller accepted your ${o.productName} order. Confirm the meetup to lock it in.`);
+        else if (next === "completed") promptReviews(db, o);
         else
           notify(db, other, titles[next] || "Order updated", `Order ${o.reference} (${o.productName}) is now: ${next.replaceAll("_", " ")}.`, `/orders/${o.id}`, `Your ${o.productName} order: ${next.replaceAll("_", " ")}.`);
         return { order: publicOrder(o, user.id) };
@@ -750,8 +823,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           if (o.sellerHandoverConfirmed) {
             o.status = "completed";
             o.statusHistory.push({ status: "completed", at: now(), by: user.id, note: "Buyer confirmed receipt" });
-            notify(db, o.sellerId, "Order completed ✓", `Order ${o.reference} is completed. Thank you!`,
-              `/orders/${o.id}`, `Your ${o.productName} order is completed.`);
+            promptReviews(db, o);
           } else {
             notify(db, o.sellerId, "Buyer confirmed receipt",
               `Buyer confirmed receipt for order ${o.reference}. Enter their handover code to complete the order.`,
@@ -840,8 +912,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         if (o.buyerReceiptConfirmed) {
           o.status = "completed";
           o.statusHistory.push({ status: "completed", at: now(), by: user.id, note: "Handover code confirmed" });
-          notify(db, o.buyerId, "Order completed ✓", `Order ${o.reference} is completed. You can now review the seller.`,
-            `/orders/${o.id}`, `Your ${o.productName} order is completed.`);
+          promptReviews(db, o);
         } else {
           notify(db, o.buyerId, "Seller confirmed handover",
             `Seller entered your handover code for order ${o.reference}. Tap "I received my order" to finish.`,
@@ -852,21 +923,81 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       if ("error" in result) return err(result.error as string, result.status as number);
       return ok(result);
     }
-    if (parts[0] === "orders" && parts[2] === "review" && method === "POST") {
+    // Buyer -> seller verified-order review (blind until both submit / 7 days)
+    if (parts[0] === "orders" && parts[2] === "review" && (method === "POST" || method === "PATCH")) {
       const rating = Number(body.rating);
       if (!Number.isInteger(rating) || rating < 1 || rating > 5) return err("Rating must be 1–5 stars.");
       const result = await mutate((db) => {
         const o = db.orders.find((x) => x.id === parts[1]);
-        if (!o || o.buyerId !== user.id) return { error: "Order not found", status: 404 };
+        if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return { error: "Order not found", status: 404 };
+        if (o.buyerId !== user.id) return { error: "Only the buyer can review the seller for this order.", status: 403 };
         if (o.status !== "completed") return { error: "You can review after the order is completed.", status: 409 };
-        if (db.reviews.some((r) => r.orderId === o.id)) return { error: "You already reviewed this order.", status: 409 };
+        const existing = db.reviews.find((r) => r.orderId === o.id && r.kind !== "customer");
+        if (method === "POST" && existing) return { error: "You already reviewed this order.", status: 409 };
+        if (method === "PATCH") {
+          if (!existing) return { error: "No review to edit yet.", status: 404 };
+          if (orderReviewsRevealed(db, o))
+            return { error: "Reviews cannot be edited after they are revealed.", status: 409 };
+          existing.rating = rating; existing.text = str(body.text, 1000);
+          existing.updatedAt = now(); existing.editCount = (existing.editCount || 0) + 1;
+          return { review: publicReview(db, existing), revealed: false, edited: true };
+        }
         const review = { id: newId(), orderId: o.id, productId: o.productId, storeId: o.storeId,
           buyerId: user.id, buyerName: user.name, rating, text: str(body.text, 1000),
-          kind: "verified_order" as const, createdAt: now() };
-        db.reviews.push(review); return { review };
+          kind: "verified_order" as const, blind: true, createdAt: now() };
+        db.reviews.push(review);
+        const revealed = orderReviewsRevealed(db, o);
+        if (revealed) revealOrderReviews(db, o);
+        return { review: publicReview(db, review), revealed };
       });
       if ("error" in result) return err(result.error as string, result.status as number);
-      return ok(result, 201);
+      return ok(result, method === "POST" ? 201 : 200);
+    }
+    // Seller -> buyer review (blind until both submit / 7 days)
+    if (parts[0] === "orders" && parts[2] === "buyer-review" && (method === "POST" || method === "PATCH")) {
+      const rating = Number(body.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) return err("Rating must be 1–5 stars.");
+      const tags = Array.isArray(body.tags)
+        ? [...new Set(body.tags.filter((t: unknown) => (BUYER_REVIEW_TAGS as readonly string[]).includes(t as string)))].slice(0, 4) as string[]
+        : [];
+      const result = await mutate((db) => {
+        db.buyerReviews = db.buyerReviews || [];
+        const o = db.orders.find((x) => x.id === parts[1]);
+        if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return { error: "Order not found", status: 404 };
+        if (o.sellerId !== user.id) return { error: "Only the seller of this order can review the buyer.", status: 403 };
+        if (o.status !== "completed")
+          return { error: "You can review the buyer after the order is completed. Cancelled or disputed orders use no-show reporting instead.", status: 409 };
+        const existing = buyerReviewFor(db, o.id);
+        if (method === "POST" && existing) return { error: "You already reviewed this buyer for this order.", status: 409 };
+        if (method === "PATCH") {
+          if (!existing) return { error: "No review to edit yet.", status: 404 };
+          if (orderReviewsRevealed(db, o))
+            return { error: "Reviews cannot be edited after they are revealed.", status: 409 };
+          existing.rating = rating; existing.text = str(body.text, 1000); existing.tags = tags;
+          existing.updatedAt = now(); existing.editCount = (existing.editCount || 0) + 1;
+          return { review: publicBuyerReview(db, existing), revealed: false, edited: true };
+        }
+        const review = { id: newId(), orderId: o.id, storeId: o.storeId,
+          sellerId: user.id, sellerName: user.name, buyerId: o.buyerId, buyerName: o.buyerName,
+          rating, text: str(body.text, 1000), tags, createdAt: now() };
+        db.buyerReviews.push(review);
+        const revealed = orderReviewsRevealed(db, o);
+        if (revealed) revealOrderReviews(db, o);
+        return { review: publicBuyerReview(db, review), revealed };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result, method === "POST" ? 201 : 200);
+    }
+    // Reviews about me as a buyer (revealed only; blind ones never leak)
+    if (route === "me/buyer-reviews" && method === "GET") {
+      await sweepReviewReveals();
+      const db = await readDB();
+      const mine = (db.buyerReviews || []).filter((r) => r.buyerId === user.id
+        && isBuyerReviewRevealed(db, r))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return ok({ buyerRating: buyerRating(db, user.id),
+        reliability: reliability(db, user.id),
+        reviews: mine.map((r) => publicBuyerReview(db, r)) });
     }
 
     // ---------- payment proof (private to buyer + order seller) ----------
@@ -930,6 +1061,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       return ok(result, 201);
     }
     if (route === "conversations" && method === "GET") {
+      await sweepReviewReveals();
       const db = await readDB();
       const list = db.conversations.filter((c) => c.buyerId === user.id || c.sellerId === user.id)
         .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
@@ -939,18 +1071,23 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         return { ...c, storeName: db.stores.find((s) => s.id === c.storeId)?.name || "",
           productName: c.productId ? db.products.find((p) => p.id === c.productId)?.name : undefined,
           otherName: other?.name || "User", isBuyer: c.buyerId === user.id,
+          // Seller-facing only: who is this buyer?
+          buyerRating: c.sellerId === user.id ? buyerRating(db, c.buyerId) : undefined,
           lastMessage: msgs[msgs.length - 1]?.text || "",
           unread: msgs.filter((m) => !m.isRead && m.senderId !== user.id).length };
       }) });
     }
     if (parts[0] === "conversations" && parts.length === 2 && method === "GET") {
+      await sweepReviewReveals();
       const db = await readDB();
       const c = db.conversations.find((x) => x.id === parts[1]);
       if (!c || (c.buyerId !== user.id && c.sellerId !== user.id)) return err("Conversation not found", 404);
       return ok({ conversation: { ...c, storeName: db.stores.find((s) => s.id === c.storeId)?.name || "",
           productName: c.productId ? db.products.find((p) => p.id === c.productId)?.name : undefined,
           otherName: db.users.find((u) => u.id === (c.buyerId === user.id ? c.sellerId : c.buyerId))?.name || "User",
-          isBuyer: c.buyerId === user.id },
+          isBuyer: c.buyerId === user.id,
+          buyerRating: c.sellerId === user.id ? buyerRating(db, c.buyerId) : undefined,
+          buyerReliability: c.sellerId === user.id ? reliability(db, c.buyerId) : undefined },
         messages: db.messages.filter((m) => m.conversationId === c.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) });
     }
     if (parts[0] === "conversations" && parts[2] === "messages" && method === "POST") {
@@ -1155,19 +1292,35 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
       }
       if (route === "admin/reviews" && method === "GET") {
+        await sweepReviewReveals();
         const db = await readDB();
-        return ok({ reviews: db.reviews.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-          .map((r) => ({ ...publicReview(db, r),
-            storeName: db.stores.find((s) => s.id === r.storeId)?.name || "",
-            productName: r.productId ? db.products.find((p) => p.id === r.productId)?.name : undefined })) });
+        const sellerReviews = db.reviews.map((r) => ({ ...publicReview(db, r),
+          direction: "buyer_to_seller" as const,
+          blind: !!r.blind && !isReviewVisible(db, r),
+          storeName: db.stores.find((s) => s.id === r.storeId)?.name || "",
+          productName: r.productId ? db.products.find((p) => p.id === r.productId)?.name : undefined }));
+        const buyerReviews = (db.buyerReviews || []).map((r) => ({ ...publicBuyerReview(db, r),
+          direction: "seller_to_buyer" as const,
+          blind: !isBuyerReviewRevealed(db, r),
+          productName: db.orders.find((o) => o.id === r.orderId)?.productName }));
+        return ok({ reviews: [...sellerReviews, ...buyerReviews]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
       }
       if (parts[1] === "reviews" && parts.length === 3 && method === "DELETE") {
         const result = await mutate((db) => {
           const r = db.reviews.find((x) => x.id === parts[2]);
-          if (!r) return { error: "Review not found", status: 404 };
-          db.reviews = db.reviews.filter((x) => x.id !== r.id);
-          audit(db, "review.remove", "review", r.id, str(body.reason, 500) || `${r.kind || "verified_order"} review, ${r.rating} stars`);
-          return { ok: true };
+          if (r) {
+            db.reviews = db.reviews.filter((x) => x.id !== r.id);
+            audit(db, "review.remove", "review", r.id, str(body.reason, 500) || `${r.kind || "verified_order"} review, ${r.rating} stars`);
+            return { ok: true };
+          }
+          const br = (db.buyerReviews || []).find((x) => x.id === parts[2]);
+          if (br) {
+            db.buyerReviews = db.buyerReviews.filter((x) => x.id !== br.id);
+            audit(db, "review.remove", "buyer_review", br.id, str(body.reason, 500) || `seller-to-buyer review, ${br.rating} stars`);
+            return { ok: true };
+          }
+          return { error: "Review not found", status: 404 };
         });
         if ("error" in result) return err(result.error as string, result.status as number);
         return ok(result);
@@ -1246,6 +1399,9 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
             noShows: db.orders.filter((o) => o.noShow).length,
             verifiedReviews: db.reviews.filter((r) => r.kind !== "customer").length,
             customerReviews: db.reviews.filter((r) => r.kind === "customer").length,
+            buyerReviews: (db.buyerReviews || []).length,
+            blindReviews: db.reviews.filter((r) => r.blind && !isReviewVisible(db, r)).length
+              + (db.buyerReviews || []).filter((r) => !isBuyerReviewRevealed(db, r)).length,
           },
           note: "Visitors are counted with a daily-rotating anonymous hash. No IP addresses are stored and private pages are never tracked. Completed order value is the value of orders completed on VibeMarket, not platform revenue — money never touches the platform.",
         } });

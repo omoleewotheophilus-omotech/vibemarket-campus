@@ -88,7 +88,23 @@ export interface Review { id:string; orderId?:string; productId?:string; storeId
   buyerId:string; buyerName?:string; rating:number; text:string; createdAt:string;
   /** Undefined on legacy reviews = verified_order. Customer reviews come via
    *  the seller's shareable link and carry less weight in the overall rating. */
-  kind?:"verified_order"|"customer"; updatedAt?:string; editCount?:number }
+  kind?:"verified_order"|"customer"; updatedAt?:string; editCount?:number;
+  /** Two-way blind reviews: verified-order reviews written after this
+   *  feature are blind until both sides review or 7 days after completion.
+   *  Undefined/false on legacy + customer reviews = visible immediately. */
+  blind?:boolean; revealedAt?:string }
+export const BUYER_REVIEW_TAGS = [
+  "Showed up on time","Paid as agreed","Respectful","Good communication",
+  "Late","Hard to reach",
+] as const;
+/** Seller -> buyer review for a completed order. Blind until both sides
+ *  review or 7 days after completion; only counted/shown after reveal.
+ *  Kept in its own collection so it can never pollute store ratings, and
+ *  never published on public storefronts/product pages. */
+export interface BuyerReview { id:string; orderId:string; storeId:string;
+  sellerId:string; sellerName?:string; buyerId:string; buyerName?:string;
+  rating:number; text:string; tags:string[]; createdAt:string;
+  updatedAt?:string; editCount?:number; revealedAt?:string }
 /** Privacy-respecting analytics event: aggregates only, no raw IP, no private
  *  pages. visitorHash rotates daily. Pruned after 90 days. */
 export interface AnalyticsEvent { id:string; day:string; pathType:string;
@@ -109,7 +125,8 @@ export interface PushSubscriptionRecord { id:string; userId:string; endpoint:str
 export interface DB {
   users:User[]; campuses:Campus[]; stores:Store[]; products:Product[]; orders:Order[];
   notifications:Notification[]; savedProducts:SavedProduct[]; reports:Report[];
-  verificationSubmissions:VerificationSubmission[]; reviews:Review[]; productViews:ProductView[];
+  verificationSubmissions:VerificationSubmission[]; reviews:Review[]; buyerReviews:BuyerReview[];
+  productViews:ProductView[];
   conversations:Conversation[]; messages:Message[]; auditLog:AuditEntry[];
   pushSubscriptions:PushSubscriptionRecord[]; analyticsEvents:AnalyticsEvent[];
   settings:{ adminClaimUsed?:boolean };
@@ -132,7 +149,7 @@ export const LAGOS_CAMPUSES: Campus[] = [
 
 export const seedDB = (): DB => ({
   stores:[], products:[], orders:[], notifications:[], savedProducts:[],
-  reports:[], verificationSubmissions:[], reviews:[], productViews:[], conversations:[], messages:[],
+  reports:[], verificationSubmissions:[], reviews:[], buyerReviews:[], productViews:[], conversations:[], messages:[],
   auditLog:[], pushSubscriptions:[], analyticsEvents:[], settings:{},
   // Aira (Sub Admin) seed account: password stored only as scrypt hash; nobody logs in with it directly.
   users:[{ id:"aira-sub-admin", name:"Aira (Sub Admin)", email:"aira@vibemarket.local",

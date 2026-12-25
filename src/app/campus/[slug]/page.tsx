@@ -5,7 +5,7 @@ import { readDB } from "@/lib/db";
 import { CATEGORIES } from "@/lib/types";
 import { abs } from "@/lib/seo";
 import { breadcrumbJsonLd, campusBySlug, campusFaqs, faqJsonLd } from "@/lib/content";
-import { publicSellerResponse, reliability, reviewSummary } from "@/lib/trust";
+import { publicSellerResponse, reliability, reviewSummary, visibleReviews } from "@/lib/trust";
 import { Breadcrumbs, FaqList, pageWrap, h1Cls, h2Cls, leadCls } from "@/components/content";
 import { EmptyState, ProductCard, StoreCard, productGrid } from "@/components/ui";
 import JsonLd from "@/components/JsonLd";
@@ -33,7 +33,7 @@ export default async function CampusPage({ params }: { params: Promise<{ slug: s
 
   const enrich = (p: (typeof db.products)[number]) => {
     const store = db.stores.find((s) => s.id === p.storeId);
-    const summary = store ? reviewSummary(db.reviews.filter((r) => r.storeId === store.id)) : null;
+    const summary = store ? reviewSummary(visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))) : null;
     return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
       storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
       storeRating: summary?.rating ?? null, storeReviewCount: summary?.total ?? 0,

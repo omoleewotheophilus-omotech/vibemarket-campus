@@ -63,8 +63,8 @@ export const FAQ_GROUPS: FaqGroup[] = [
         links: [{ label: "VibeMarket vs WhatsApp-only selling", href: "/sell-on-vibemarket" }],
       },
       {
-        q: "How do reviews work for sellers?",
-        a: "There are two kinds of reviews. Verified-order reviews come from completed orders and count double in a store's overall rating. Customer reviews come from a shareable review link a seller can send to past customers; the customer must sign up and verify their email before reviewing, and those reviews count single. Both kinds are labelled honestly on the storefront.",
+        q: "How do reviews work on VibeMarket?",
+        a: "Reviews go both ways. After a completed order, the buyer reviews the seller and the seller reviews the buyer (showed up on time, paid as agreed). Order reviews are blind: neither side sees the other's until both submit or 7 days after completion, so there are no revenge reviews. Verified-order reviews count double in a store's overall rating. Customer reviews come from a shareable review link a seller can send to past customers; the customer must sign up and verify their email before reviewing, and those reviews count single. A buyer's rating is only visible to sellers they order from and to the buyer — never publicly.",
         links: [{ label: "Seller guide", href: "/sell-on-vibemarket" }],
       },
       {

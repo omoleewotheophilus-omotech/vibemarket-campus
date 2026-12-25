@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
-import { EmptyState } from "@/components/ui";
+import { BuyerRatingLine, EmptyState } from "@/components/ui";
 import { formatRelative } from "@/lib/time";
 
 export default function Messages() {
@@ -26,6 +26,7 @@ export default function Messages() {
             <span className="block truncate font-bold">{c.isBuyer ? c.storeName : c.otherName}</span>
             {c.productName && <span className="block truncate text-[13px] font-medium text-muted">{c.productName}</span>}
             <span className="block truncate text-sm text-muted">{c.lastMessage || "Start the conversation…"}</span>
+            {!c.isBuyer && c.buyerRating && <span className="block"><BuyerRatingLine rating={c.buyerRating} /></span>}
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1">
             <span className="whitespace-nowrap text-[12px] text-muted">{formatRelative(c.lastMessageAt)}</span>

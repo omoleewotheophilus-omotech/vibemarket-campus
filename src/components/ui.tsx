@@ -18,9 +18,23 @@ export function Stars({ rating }: { rating: number }) {
     {"★".repeat(Math.round(rating))}<span className="text-gray-300">{"★".repeat(5 - Math.round(rating))}</span></span>;
 }
 export function ReviewKindBadge({ kind }: { kind?: string }) {
-  return kind === "customer"
-    ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">Customer review</span>
-    : <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">✓ Verified order</span>;
+  if (kind === "customer")
+    return <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">Customer review</span>;
+  if (kind === "buyer_review")
+    return <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-700">Seller review of buyer</span>;
+  return <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">✓ Verified order</span>;
+}
+
+/** Buyer rating from revealed seller reviews. Seller-facing / self-facing
+ *  only — never rendered on public storefronts or product pages. */
+export function BuyerRatingLine({ rating, className = "" }: { rating?: any; className?: string }) {
+  if (!rating) return null;
+  if (rating.isNewBuyer || rating.rating == null)
+    return <span className={`text-[13px] text-muted ${className}`}>New buyer — no seller reviews yet</span>;
+  return <span className={`inline-flex flex-wrap items-center gap-1.5 text-[13px] ${className}`}>
+    <Stars rating={rating.rating} /><strong>{Number(rating.rating).toFixed(1)}</strong>
+    <span className="text-muted">buyer rating ({rating.count} seller review{rating.count === 1 ? "" : "s"})</span>
+  </span>;
 }
 export function RatingSummary({ rating, total, verifiedCount, customerCount, small = false }:
   { rating: number | null; total: number; verifiedCount?: number; customerCount?: number; small?: boolean }) {

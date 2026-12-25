@@ -3,6 +3,7 @@ import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
 import { formatMessageTime } from "@/lib/time";
 import { api, compressImage, inputCls } from "@/lib/client";
+import { BuyerRatingLine } from "@/components/ui";
 
 export default function Thread({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -42,6 +43,12 @@ export default function Thread({ params }: { params: Promise<{ id: string }> }) 
         <h1 className="truncate font-bold leading-tight">{c.isBuyer ? c.storeName : c.otherName}</h1>
         <p className="truncate text-[13px] text-muted">{c.productName || (c.orderId ? "About your order" : "VibeMarket chat")}
           {c.orderId && <> · <Link href={`/orders/${c.orderId}`} className="font-semibold text-brand-700 hover:underline">View order</Link></>}</p>
+        {!c.isBuyer && c.buyerRating && <p className="mt-0.5 flex flex-wrap items-center gap-x-2">
+          <BuyerRatingLine rating={c.buyerRating} />
+          {c.buyerReliability && <span className="text-[13px] text-muted">
+            · {c.buyerReliability.completedOrders} completed order{c.buyerReliability.completedOrders === 1 ? "" : "s"}
+            {c.buyerReliability.noShows > 0 && <span className="font-medium text-amber-800"> · {c.buyerReliability.noShows} no-show{c.buyerReliability.noShows === 1 ? "" : "s"}</span>}
+          </span>}</p>}
       </div>
     </div>
     <p className="mt-3 rounded-lg bg-amber-50 px-4 py-2.5 text-[13px] text-amber-800">

@@ -7,7 +7,7 @@ import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, abs, metaDescription, ogImageFor } from "@/lib/seo";
-import { publicSellerResponse, reliability, reviewSummary } from "@/lib/trust";
+import { publicSellerResponse, reliability, reviewSummary, visibleReviews } from "@/lib/trust";
 import { formatRelative } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -18,10 +18,10 @@ async function load(slug: string) {
   if (!store) return null;
   const products = db.products.filter((p) => p.storeId === store.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((p) => { const rev = db.reviews.filter((r) => r.productId === p.id);
+    .map((p) => { const rev = visibleReviews(db, db.reviews.filter((r) => r.productId === p.id));
       return { ...p, storeName: store.name, storeSlug: store.slug, storeLogoUrl: store.logoUrl || "", storeVerified: store.verified,
         reviewCount: rev.length, rating: rev.length ? Math.round((rev.reduce((a, r) => a + r.rating, 0) / rev.length) * 10) / 10 : null }; });
-  const reviews = db.reviews.filter((r) => r.storeId === store.id)
+  const reviews = visibleReviews(db, db.reviews.filter((r) => r.storeId === store.id))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((r) => ({ ...r, kind: r.kind || "verified_order" as const,
       buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer" }));
