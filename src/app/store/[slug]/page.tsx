@@ -2,11 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { readDB } from "@/lib/db";
-import { EmptyState, ProductCard, ReportButton, VerifiedBadge, productGrid } from "@/components/ui";
+import { EmptyState, ProductCard, RatingSummary, ReliabilityLine, ReportButton, ReviewKindBadge, Stars, VerifiedBadge, productGrid } from "@/components/ui";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, abs, metaDescription, ogImageFor } from "@/lib/seo";
+import { reliability, reviewSummary } from "@/lib/trust";
 
 export const dynamic = "force-dynamic";
 
@@ -19,9 +20,13 @@ async function load(slug: string) {
     .map((p) => { const rev = db.reviews.filter((r) => r.productId === p.id);
       return { ...p, storeName: store.name, storeSlug: store.slug, storeLogoUrl: store.logoUrl || "", storeVerified: store.verified,
         reviewCount: rev.length, rating: rev.length ? Math.round((rev.reduce((a, r) => a + r.rating, 0) / rev.length) * 10) / 10 : null }; });
-  const reviews = db.reviews.filter((r) => r.storeId === store.id);
+  const reviews = db.reviews.filter((r) => r.storeId === store.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((r) => ({ ...r, kind: r.kind || "verified_order" as const,
+      buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer" }));
   const campus = db.campuses.find((c) => c.id === store.campusId);
-  return { store, products, reviews, campus };
+  return { store, products, reviews, campus,
+    summary: reviewSummary(reviews), sellerReliability: reliability(db, store.ownerId) };
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
@@ -42,8 +47,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
   const data = await load((await params).slug);
   if (!data) notFound();
-  const { store, products, reviews, campus } = data;
-  const rating = reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null;
+  const { store, products, reviews, campus, summary, sellerReliability } = data;
+  const rating = summary.rating;
   return <div className="mx-auto max-w-site px-4 py-6">
     <JsonLd data={[
       { "@context": "https://schema.org", "@type": "Store", name: store.name,
@@ -72,6 +77,9 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
           </div>
           <ShareButton title={store.name} text={`Check out ${store.name} on VibeMarket`} />
         </div>
+        <div className="mt-3"><RatingSummary rating={summary.rating} total={summary.total}
+          verifiedCount={summary.verifiedCount} customerCount={summary.customerCount} /></div>
+        <div className="mt-1"><ReliabilityLine r={sellerReliability} /></div>
         {store.description && <p className="mt-3 max-w-3xl text-gray-700 whitespace-pre-line">{store.description}</p>}
         <div className="mt-4 flex flex-wrap gap-2 text-sm">
           <MessageSellerButton storeId={store.id} />
@@ -86,16 +94,19 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
     {products.length ? <div className={productGrid}>{products.map((p) => <ProductCard key={p.id} p={p} />)}</div>
       : <EmptyState title="No products listed yet" text="This seller has not published any products yet. Check back soon." />}
 
-    {reviews.length > 0 && <>
-      <h2 className="mt-10 mb-4 text-xl font-bold">Buyer reviews</h2>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {reviews.map((r) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
-          <div className="text-amber-500">{"★".repeat(r.rating)}<span className="text-gray-300">{"★".repeat(5 - r.rating)}</span></div>
-          {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
-          <p className="mt-1 text-[12px] text-muted">{new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
-        </div>)}
-      </div>
-    </>}
+    <h2 className="mt-10 mb-2 text-xl font-bold">Reviews</h2>
+    <div className="mb-4"><RatingSummary rating={summary.rating} total={summary.total}
+      verifiedCount={summary.verifiedCount} customerCount={summary.customerCount} /></div>
+    {reviews.length > 0
+      ? <div className="grid gap-3 sm:grid-cols-2">
+          {reviews.map((r) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
+            <div className="flex flex-wrap items-center gap-2"><Stars rating={r.rating} /><ReviewKindBadge kind={r.kind} /></div>
+            {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
+            <p className="mt-1 text-[12px] text-muted">{r.buyerName} · {new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
+          </div>)}
+        </div>
+      : <p className="text-sm text-muted">No reviews yet. Bought from {store.name} before?{" "}
+          <Link href={`/review/${store.slug}`} className="font-semibold text-brand-700 hover:underline">Leave a customer review</Link>.</p>}
     <p className="mt-8 text-sm text-muted">Selling on campus too? <Link href="/register?role=seller" className="font-semibold text-brand-700 hover:underline">Open your own storefront</Link></p>
   </div>;
 }

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/lib/client";
 import { CATEGORIES, formatNaira } from "@/lib/types";
-import { EmptyState, StatusPill } from "@/components/ui";
+import { EmptyState, RatingSummary, ReliabilityLine, StatusPill } from "@/components/ui";
 import { PushSettingsCard } from "@/components/PushNotifications";
 
 export function SellerNav() {
@@ -21,10 +21,13 @@ export function SellerDashboard() {
   const router = useRouter();
   const [data, setData] = useState<any>(null);
   const [orders, setOrders] = useState<any[]>([]);
+  const [me, setMe] = useState<any>(null);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     api("/api/bootstrap").then(async (d) => {
       if (!d.user) return router.push("/login?next=/sell");
       if (d.user.role !== "seller") return router.push("/profile#sell");
+      setMe(d.user);
       setData(await api("/api/seller/dashboard"));
       setOrders((await api("/api/orders?as=seller")).orders.slice(0, 5));
     }).catch(() => router.push("/login"));
@@ -39,12 +42,35 @@ export function SellerDashboard() {
     <p className="text-gray-600 mt-1">{data.store ? <>Your store: <Link href={`/store/${data.store.slug}`} className="font-semibold text-brand-700 hover:underline">{data.store.name}</Link></>
       : "You have not created your storefront yet."}</p>
     <div className="mt-5"><SellerNav /></div>
+    {me?.adminRole && <Link href="/admin"
+      className="mb-5 flex min-h-[44px] items-center justify-between rounded-lg bg-brand-600 px-5 py-3 font-bold text-white shadow-card transition hover:bg-brand-700">
+      <span>Admin panel — analytics, users, reports</span><span aria-hidden="true">→</span></Link>}
     {!data.store && <EmptyState title="Create your storefront first" text="Give your store a name, logo and description — then publish products immediately, no approval wait."
       action={<Link href="/sell/store" className={btnPrimary}>Create my store</Link>} />}
     <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
       {cards.map(([t, v]) => <div key={t as string} className="rounded-lg border border-line bg-white p-5 shadow-card">
         <p className="text-3xl font-bold text-brand-700">{v}</p><p className="text-sm text-muted mt-1">{t}</p></div>)}
     </div>
+    {data.store && <div className="mt-6 rounded-lg border border-line bg-white p-5 shadow-card">
+      <h2 className="text-lg font-bold">Request reviews from past customers</h2>
+      <p className="mt-1 text-sm text-gray-600">
+        Share this link with people who bought from you before (for example on WhatsApp).
+        They sign up, verify their email, and leave a <strong>customer review</strong> for {data.store.name}.
+        Reviews from completed VibeMarket orders are labelled “Verified order” and count twice as much in your overall rating.</p>
+      <div className="mt-3"><RatingSummary rating={data.reviewSummary?.rating} total={data.reviewSummary?.total || 0}
+        verifiedCount={data.reviewSummary?.verifiedCount} customerCount={data.reviewSummary?.customerCount} /></div>
+      <div className="mt-1"><ReliabilityLine r={data.reliability} label="Your completed orders" /></div>
+      <div className="mt-4 flex flex-wrap items-center gap-2.5">
+        <code className="min-w-0 flex-1 truncate rounded-md bg-gray-50 px-3.5 py-2.5 text-sm text-brand-700">{data.reviewLink}</code>
+        <button className={btnGhost} onClick={async () => {
+          try { await navigator.clipboard.writeText(data.reviewLink); setCopied(true);
+            setTimeout(() => setCopied(false), 2000); } catch { prompt("Copy your review link:", data.reviewLink); } }}>
+          {copied ? "✓ Copied" : "Copy link"}</button>
+        <a className={btnPrimary} target="_blank" rel="noopener noreferrer"
+          href={`https://wa.me/?text=${encodeURIComponent(`Hello! Thank you for buying from ${data.store.name}. Please leave me a review on VibeMarket: ${data.reviewLink}`)}`}>
+          Share on WhatsApp</a>
+      </div>
+    </div>}
     <div className="mt-6"><PushSettingsCard seller /></div>
     <h2 className="mt-8 mb-3 text-lg font-bold">Latest orders</h2>
     {orders.length === 0 ? <p className="text-muted text-sm">No orders yet. Share your storefront link to get discovered.</p>

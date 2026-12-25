@@ -3,10 +3,10 @@ import Link from "next/link";
 import { use, useEffect, useState } from "react";
 import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/lib/client";
 import { formatNaira, ORDER_STATUS_LABELS } from "@/lib/types";
-import { ReportButton, StatusPill } from "@/components/ui";
+import { ReliabilityLine, ReportButton, StatusPill } from "@/components/ui";
 import MessageSellerButton from "@/components/MessageSellerButton";
 
-const STEPS = [
+const STEPS_PREPAY = [
   ["pending_acceptance", "Order placed"],
   ["accepted", "Seller accepted"],
   ["awaiting_payment", "Awaiting payment"],
@@ -15,8 +15,19 @@ const STEPS = [
   ["ready_or_dispatched", "Ready for collection / dispatched"],
   ["completed", "Completed"],
 ] as const;
+const STEPS_POD = [
+  ["pending_acceptance", "Order placed — pay on delivery"],
+  ["accepted", "Seller accepted (+ delivery fee)"],
+  ["meetup_agreed", "Meetup place & time agreed"],
+  ["meetup_confirmed", "Both confirmed the meetup"],
+  ["completed", "Inspected, paid & completed"],
+] as const;
 
-function stepIndex(status: string): number {
+function stepIndex(status: string, pod: boolean): number {
+  if (pod) {
+    const map: Record<string, number> = { pending_acceptance: 0, accepted: 1, meetup_confirmed: 3, completed: 4 };
+    return map[status] ?? 0;
+  }
   const map: Record<string, number> = { pending_acceptance: 0, accepted: 1, awaiting_payment: 2,
     payment_proof_submitted: 3, payment_confirmed: 4, ready_for_collection: 5, dispatched: 5, completed: 6 };
   return map[status] ?? 0;
@@ -29,6 +40,9 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   const [instructions, setInstructions] = useState("");
   const [busy, setBusy] = useState(false);
   const [rating, setRating] = useState(5); const [reviewText, setReviewText] = useState("");
+  const [deliveryFee, setDeliveryFee] = useState("0");
+  const [meetupPlace, setMeetupPlace] = useState(""); const [meetupTime, setMeetupTime] = useState("");
+  const [handoverInput, setHandoverInput] = useState("");
 
   const load = () => api(`/api/orders/${id}`).then((d) => { setData(d); setInstructions(d.order.paymentInstructions || ""); })
     .catch((e) => setError(e.message));
@@ -37,8 +51,10 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   if (error) return <div className="mx-auto max-w-2xl px-4 py-16 text-center"><h1 className="text-xl font-bold">Order not found</h1><p className="text-gray-600 mt-2">{error}</p></div>;
   if (!data) return <p className="py-16 text-center text-muted">Loading order…</p>;
   const o = data.order;
+  const pod = o.paymentMethod === "pay_on_delivery";
+  const STEPS = pod ? STEPS_POD : STEPS_PREPAY;
   const terminal = ["rejected", "cancelled", "disputed"].includes(o.status);
-  const current = stepIndex(o.status);
+  const current = pod && o.status === "accepted" && o.meetup ? 2 : stepIndex(o.status, pod);
   const timeFor = (status: string) => {
     if (status === "ready_or_dispatched")
       return o.statusHistory.find((h: any) => ["ready_for_collection", "dispatched"].includes(h.status))?.at;
@@ -49,6 +65,13 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
     if (confirmMsg && !confirm(confirmMsg)) return;
     setBusy(true);
     try { await api(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify(body) }); await load(); }
+    catch (e: any) { alert(e.message); }
+    setBusy(false);
+  }
+  async function meetupAct(body: any, confirmMsg?: string) {
+    if (confirmMsg && !confirm(confirmMsg)) return;
+    setBusy(true);
+    try { await api(`/api/orders/${id}/meetup`, { method: "POST", body: JSON.stringify(body) }); await load(); }
     catch (e: any) { alert(e.message); }
     setBusy(false);
   }
@@ -67,8 +90,14 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
         {o.productImage ? <img src={o.productImage} alt="" className="h-full w-full object-cover" /> : <span className="text-gray-300">—</span>}</span>
       <div className="min-w-0">
         <Link href={`/product/${o.productId}`} className="font-bold hover:text-brand-700">{o.productName}</Link>
-        <p className="text-sm text-gray-600 mt-0.5">{o.quantity} × {formatNaira(o.unitPrice)} =
-          <strong className="text-brand-700"> {formatNaira(o.total)}</strong></p>
+        <p className="text-sm text-gray-600 mt-0.5">{o.quantity} × {formatNaira(o.unitPrice)}
+          {pod && o.deliveryFee !== undefined && <> + delivery fee {formatNaira(o.deliveryFee || 0)}</>}
+          {" = "}<strong className="text-brand-700">{formatNaira(o.total)}</strong>
+          {pod && o.deliveryFee === undefined && <span className="text-muted"> + delivery fee (seller sets it when accepting)</span>}</p>
+        <p className="mt-1"><span className={`rounded-full px-2.5 py-1 text-[12px] font-bold ${pod ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>
+          {pod ? "Pay on delivery — inspect first" : "Pay seller before delivery"}</span></p>
+        <ReliabilityLine r={data.isBuyer ? o.sellerReliability : o.buyerReliability}
+          label={data.isBuyer ? "Seller completed orders" : "Buyer completed orders"} />
         <p className="text-sm text-gray-600 mt-1">
           {o.fulfilment === "delivery" ? "Delivery" : "Campus collection"}
           {o.address ? ` — ${o.address}` : ""}</p>
@@ -82,7 +111,9 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       <h2 className="font-bold text-lg mb-4">Order tracking</h2>
       {terminal && <p className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
         This order is {ORDER_STATUS_LABELS[o.status as keyof typeof ORDER_STATUS_LABELS].toLowerCase()}.
-        {o.rejectionReason ? ` Reason: ${o.rejectionReason}` : ""}</p>}
+        {o.rejectionReason ? ` Reason: ${o.rejectionReason}` : ""}
+        {o.cancellationReason ? ` Reason: ${o.cancellationReason}` : ""}
+        {o.disputeReason ? ` ${o.disputeReason}` : ""}</p>}
       <ol className="relative ml-2 space-y-5 border-l-2 border-line pl-6">
         {STEPS.map(([key, label], i) => {
           const at = timeFor(key);
@@ -98,14 +129,18 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       </ol>
     </div>
 
-    <p className="rounded-lg bg-amber-50 px-4 py-3 text-[13px] text-amber-800">
+    {pod ? <p className="rounded-lg bg-green-50 px-4 py-3 text-[13px] text-green-900">
+      <strong>Pay on delivery:</strong> meet in a <strong>public place on campus</strong>, inspect the product first,
+      and only then pay the seller directly (cash or transfer). Never pay in advance.
+      Give the seller your 4-digit handover code only after you have the product and have paid.
+    </p> : <p className="rounded-lg bg-amber-50 px-4 py-3 text-[13px] text-amber-800">
       VibeMarket records this order but does <strong>not</strong> process or guarantee payments.
       Pay the seller directly using the instructions/chat, then upload your payment screenshot here.
       A screenshot alone never marks an order paid — the seller confirms after checking their bank account.
-    </p>
+    </p>}
 
     {/* Payment instructions */}
-    {(o.paymentInstructions || data.isSeller) && !terminal && <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+    {!pod && (o.paymentInstructions || data.isSeller) && !terminal && <div className="rounded-lg border border-line bg-white p-5 shadow-card">
       <h2 className="font-bold">Payment instructions</h2>
       {data.isBuyer && (o.paymentInstructions
         ? <p className="mt-2 whitespace-pre-line text-gray-700">{o.paymentInstructions}</p>
@@ -120,7 +155,7 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
     </div>}
 
     {/* Payment proof */}
-    {!terminal && <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+    {!pod && !terminal && <div className="rounded-lg border border-line bg-white p-5 shadow-card">
       <h2 className="font-bold">Payment screenshot</h2>
       {o.proofRejectionNote && data.isBuyer && <p className="mt-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{o.proofRejectionNote}</p>}
       {o.paymentProof?.dataUrl
@@ -152,29 +187,136 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       </div>}
     </div>}
 
+    {/* Pay on delivery: meetup agreement + handover */}
+    {pod && !terminal && o.status !== "completed" && <div className="rounded-lg border border-brand-100 bg-white p-5 shadow-card space-y-4">
+      <h2 className="font-bold text-lg">Meetup &amp; pay on delivery</h2>
+      {o.status === "pending_acceptance" && <p className="text-sm text-gray-600">
+        {data.isSeller
+          ? "Accept the order below and set your delivery fee (0 for a free campus meetup). You can propose a meetup place and time at the same time."
+          : "Waiting for the seller to accept and set the delivery fee. Then you will agree a public campus meetup, inspect the product, and pay there."}
+      </p>}
+      {o.meetup && <div className="rounded-lg bg-brand-50 px-4 py-3 text-sm">
+        <p><strong>Meetup:</strong> {o.meetup.place}</p>
+        <p><strong>Time:</strong> {new Date(o.meetup.time).toLocaleString("en-NG")}</p>
+        <p className="mt-1 text-gray-600">
+          Buyer {o.meetup.buyerConfirmed ? "✓ confirmed" : "— not confirmed yet"} ·
+          Seller {o.meetup.sellerConfirmed ? "✓ confirmed" : "— not confirmed yet"}</p>
+        <p className="mt-1"><strong>Total to pay at meetup:</strong> {formatNaira(o.total)}
+          <span className="text-muted"> (product {formatNaira(o.unitPrice * o.quantity)} + delivery {formatNaira(o.deliveryFee || 0)})</span></p>
+      </div>}
+      {o.status === "accepted" && <>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div><label className={labelCls}>{o.meetup ? "Suggest a different place" : "Meetup place (public, on campus)"}</label>
+            <input className={inputCls} value={meetupPlace} onChange={(e) => setMeetupPlace(e.target.value)}
+              placeholder="e.g. LASUSTECH main gate, by security post" /></div>
+          <div><label className={labelCls}>Date &amp; time</label>
+            <input type="datetime-local" className={inputCls} value={meetupTime} onChange={(e) => setMeetupTime(e.target.value)} /></div>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          <button disabled={busy || !meetupPlace || !meetupTime} className={btnGhost}
+            onClick={() => meetupAct({ action: "propose", place: meetupPlace, time: new Date(meetupTime).toISOString() })}>
+            {o.meetup ? "Propose this change" : "Propose meetup"}</button>
+          {o.meetup && !((data.isSeller && o.meetup.sellerConfirmed) || (data.isBuyer && o.meetup.buyerConfirmed)) &&
+            <button disabled={busy} className={btnPrimary}
+              onClick={() => meetupAct({ action: "confirm" }, "Confirm you will be at this meetup? Both sides confirming locks it in.")}>
+              ✓ Confirm meetup — I will be there</button>}
+          {o.meetup && ((data.isSeller && o.meetup.sellerConfirmed) || (data.isBuyer && o.meetup.buyerConfirmed)) &&
+            !(o.meetup.buyerConfirmed && o.meetup.sellerConfirmed) &&
+            <p className="self-center text-sm font-medium text-brand-700">✓ You confirmed. Waiting for the {data.isSeller ? "buyer" : "seller"} to confirm.</p>}
+        </div>
+      </>}
+      {o.status === "meetup_confirmed" && data.isBuyer && <div className="space-y-3">
+        <div className="rounded-lg border-2 border-dashed border-brand-300 bg-brand-50 px-4 py-4 text-center">
+          <p className="text-sm font-semibold text-gray-600">Your handover code — only give it to the seller after you inspect and pay</p>
+          <p className="mt-1 text-4xl font-extrabold tracking-[0.3em] text-brand-700">{o.handoverCode || "····"}</p>
+          <button disabled={busy} className="mt-2 text-[13px] font-semibold text-brand-700 hover:underline"
+            onClick={() => meetupAct({ action: "regenerate_code" }, "Generate a new code? The old code will stop working.")}>
+            Regenerate code</button>
+        </div>
+        {!o.buyerReceiptConfirmed
+          ? <button disabled={busy} className={btnPrimary + " w-full py-3"}
+              onClick={() => meetupAct({ action: "confirm_receipt" }, "Confirm you inspected the product, paid the seller, and received your order?")}>
+              ✓ I inspected, paid &amp; received my order</button>
+          : <p className="text-sm font-medium text-green-700">✓ You confirmed receipt. {o.sellerHandoverConfirmed ? "" : "Waiting for the seller to enter your handover code."}</p>}
+        <button disabled={busy} className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+          onClick={() => { const reason = prompt("What is wrong with the product? (You have not paid — do not pay.)");
+            if (reason) meetupAct({ action: "report_not_as_described", reason }); }}>
+          Product not as described — I will not pay</button>
+      </div>}
+      {o.status === "meetup_confirmed" && data.isSeller && <div className="space-y-3">
+        <p className="text-sm text-gray-600">At the meetup: let the buyer inspect, collect payment of <strong>{formatNaira(o.total)}</strong>,
+          then ask for their 4-digit handover code and enter it here to complete the order.</p>
+        {!o.sellerHandoverConfirmed ? <div className="flex flex-wrap items-end gap-2.5">
+          <div><label className={labelCls}>Buyer's handover code</label>
+            <input className={inputCls + " w-36 text-center text-xl font-bold tracking-[0.3em]"} inputMode="numeric"
+              maxLength={4} value={handoverInput} onChange={(e) => setHandoverInput(e.target.value.replace(/\D/g, ""))}
+              placeholder="0000" /></div>
+          <button disabled={busy || handoverInput.length !== 4} className={btnPrimary}
+            onClick={async () => { setBusy(true);
+              try { await api(`/api/orders/${id}/handover`, { method: "POST", body: JSON.stringify({ code: handoverInput }) });
+                setHandoverInput(""); await load(); }
+              catch (e: any) { alert(e.message); }
+              setBusy(false); }}>
+            Complete handover</button>
+        </div> : <p className="text-sm font-medium text-green-700">✓ Handover code confirmed. {o.buyerReceiptConfirmed ? "" : "Waiting for the buyer to confirm receipt."}</p>}
+      </div>}
+      {["accepted", "meetup_confirmed"].includes(o.status) && <div className="flex flex-wrap gap-2.5 border-t border-line pt-4">
+        <button disabled={busy} className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+          onClick={() => { const reason = prompt(o.status === "meetup_confirmed"
+              ? "Both sides confirmed this meetup. Why are you cancelling? (required, shown to the other side)"
+              : "Why are you cancelling this order?");
+            if (reason !== null) meetupAct({ action: "cancel", reason }); }}>
+          Cancel order</button>
+        {o.status === "meetup_confirmed" && <button disabled={busy}
+          className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+          onClick={() => meetupAct({ action: "report_no_show", reason: prompt("What happened? (optional)") || "" },
+            `Report that the ${data.isSeller ? "buyer" : "seller"} did not show up? Admin will review and it affects their reliability record.`)}>
+          Report {data.isSeller ? "buyer" : "seller"} no-show</button>}
+      </div>}
+    </div>}
+
     {/* Actions */}
     <div className="flex flex-wrap gap-2.5">
       {data.isBuyer && <MessageSellerButton orderId={o.id} label="Message seller about this order" />}
-      {data.isSeller && o.status === "pending_acceptance" && <>
+      {data.isSeller && o.status === "pending_acceptance" && pod && <div className="w-full space-y-3 rounded-lg border border-line bg-white p-5 shadow-card">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div><label className={labelCls}>Delivery fee (₦, 0 = free meetup)</label>
+            <input type="number" min="0" className={inputCls} value={deliveryFee} onChange={(e) => setDeliveryFee(e.target.value)} /></div>
+          <div><label className={labelCls}>Meetup place (optional now)</label>
+            <input className={inputCls} value={meetupPlace} onChange={(e) => setMeetupPlace(e.target.value)} placeholder="e.g. Main gate" /></div>
+          <div><label className={labelCls}>Meetup date &amp; time</label>
+            <input type="datetime-local" className={inputCls} value={meetupTime} onChange={(e) => setMeetupTime(e.target.value)} /></div>
+        </div>
+        <p className="text-sm text-gray-600">Buyer pays <strong>{formatNaira(o.unitPrice * o.quantity + (Number(deliveryFee) || 0))}</strong> at the meetup after inspecting.</p>
+        <div className="flex flex-wrap gap-2.5">
+          <button disabled={busy} className={btnPrimary}
+            onClick={() => act({ status: "accepted", deliveryFee: Number(deliveryFee) || 0,
+              ...(meetupPlace && meetupTime ? { meetupPlace, meetupTime: new Date(meetupTime).toISOString() } : {}) })}>
+            Accept order (pay on delivery)</button>
+          <button disabled={busy} className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+            onClick={() => act({ status: "rejected", rejectionReason: prompt("Reason for rejecting (shown to buyer):") || "" })}>Reject</button>
+        </div>
+      </div>}
+      {data.isSeller && o.status === "pending_acceptance" && !pod && <>
         <button disabled={busy} className={btnPrimary} onClick={() => act({ status: "accepted", paymentInstructions: instructions || undefined })}>Accept order</button>
         <button disabled={busy} className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
           onClick={() => act({ status: "rejected", rejectionReason: prompt("Reason for rejecting (shown to buyer):") || "" })}>Reject</button>
       </>}
-      {data.isSeller && o.status === "accepted" && <>
+      {!pod && data.isSeller && o.status === "accepted" && <>
         <button disabled={busy} className={btnGhost} onClick={() => act({ status: "awaiting_payment" })}>Mark awaiting payment</button>
         <button disabled={busy} className={btnGhost} onClick={() => act({ status: "ready_for_collection" })}>Ready for collection</button>
         <button disabled={busy} className={btnGhost} onClick={() => act({ status: "dispatched" })}>Mark dispatched</button>
       </>}
-      {data.isSeller && ["awaiting_payment", "payment_confirmed"].includes(o.status) && <>
+      {!pod && data.isSeller && ["awaiting_payment", "payment_confirmed"].includes(o.status) && <>
         <button disabled={busy} className={btnGhost} onClick={() => act({ status: "ready_for_collection" })}>Ready for collection</button>
         <button disabled={busy} className={btnGhost} onClick={() => act({ status: "dispatched" })}>Mark dispatched</button>
       </>}
-      {data.isBuyer && ["ready_for_collection", "dispatched", "payment_confirmed"].includes(o.status) &&
+      {!pod && data.isBuyer && ["ready_for_collection", "dispatched", "payment_confirmed"].includes(o.status) &&
         <button disabled={busy} className={btnPrimary} onClick={() => act({ status: "completed" }, "Confirm you have received your order?")}>✓ Confirm receipt</button>}
-      {data.isBuyer && ["pending_acceptance", "accepted", "awaiting_payment"].includes(o.status) &&
+      {data.isBuyer && (o.status === "pending_acceptance" || (!pod && ["accepted", "awaiting_payment"].includes(o.status))) &&
         <button disabled={busy} className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
           onClick={() => act({ status: "cancelled" }, "Cancel this order?")}>Cancel order</button>}
-      {data.isBuyer && ["accepted", "awaiting_payment", "payment_confirmed", "ready_for_collection", "dispatched"].includes(o.status) &&
+      {!pod && data.isBuyer && ["accepted", "awaiting_payment", "payment_confirmed", "ready_for_collection", "dispatched"].includes(o.status) &&
         <button disabled={busy} className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
           onClick={() => act({ status: "disputed" }, "Report a problem with this order? The seller will be notified.")}>Report a problem</button>}
       <ReportButton targetType="order" targetId={o.id} />

@@ -25,7 +25,10 @@ function RegisterInner() {
   return <Shell title="Create your account" sub="Join VibeMarket — your campus marketplace across Lagos.">
     <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
       try { await api("/api/auth/register", { method: "POST", body: JSON.stringify({ ...form, role }) });
-        router.push(`/verify-email?next=${encodeURIComponent(role === "seller" ? "/sell/store" : "/explore")}`); router.refresh();
+        const requested = params.get("next");
+        const dest = requested && requested.startsWith("/") && !requested.startsWith("//")
+          ? requested : (role === "seller" ? "/sell/store" : "/explore");
+        router.push(`/verify-email?next=${encodeURIComponent(dest)}`); router.refresh();
       } catch (err: any) { setError(err.message); setBusy(false); } }}>
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Account type">
         {([["buyer", "Buyer", "Shop & order"], ["seller", "Seller", "Open a storefront"]] as const).map(([r, t, d]) =>

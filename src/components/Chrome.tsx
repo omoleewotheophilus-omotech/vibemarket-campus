@@ -170,6 +170,18 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
   const user = me?.user;
+  // Privacy-respecting page-view beacon (public pages only; server also
+  // rejects private paths). No cookies, no raw IP stored server-side.
+  useEffect(() => {
+    const path = pathname + window.location.search;
+    const payload = JSON.stringify({ path, referrer: document.referrer || "" });
+    try {
+      if (navigator.sendBeacon) navigator.sendBeacon("/api/analytics/beacon",
+        new Blob([payload], { type: "application/json" }));
+      else fetch("/api/analytics/beacon", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: payload, keepalive: true }).catch(() => {});
+    } catch { /* analytics must never break the page */ }
+  }, [pathname]);
   const bottomNav = [
     { href: "/", label: "Home", Icon: IconHome },
     { href: "/explore", label: "Explore", Icon: IconCompass },
@@ -193,6 +205,9 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
             {user?.role === "seller"
               ? <Link href="/sell" className="hidden px-2 py-2 transition hover:text-brand-700 sm:block">Seller dashboard</Link>
               : <Link href={user ? "/profile#sell" : "/register?role=seller"} className="hidden px-2 py-2 transition hover:text-brand-700 sm:block">Become a Seller</Link>}
+            {user?.adminRole && <Link href="/admin"
+              className="ml-1 rounded-md bg-brand-600 px-3.5 py-2 font-bold text-white transition hover:bg-brand-700">
+              Admin</Link>}
             {user && <>
               <Link href="/messages" aria-label="Messages" className="relative flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gray-100 hover:text-brand-700">
                 <IconChat />{badge(me.unreadMessages || 0)}

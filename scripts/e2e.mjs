@@ -117,7 +117,7 @@ check("third user cannot read thread (404)", r.status === 404, `got ${r.status}`
 
 // --- order + idempotency ---
 const idem = `idem-${stamp}`;
-const orderBody = { productId: product.id, quantity: 2, buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection", address: "Main gate", idempotencyKey: idem };
+const orderBody = { productId: product.id, quantity: 2, buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection", address: "Main gate", paymentMethod: "pay_before_delivery", idempotencyKey: idem };
 r = await buyer("/api/orders", { method: "POST", body: orderBody });
 check("place order", r.status === 201, JSON.stringify(r.data));
 const order = r.data.order;
@@ -341,6 +341,169 @@ if (CLAIM) {
   r = await seller("/api/push/subscribe", { method: "DELETE", body: { endpoint: `https://push.example.com/seller-phone-${stamp}` } });
   check("seller unsubscribes own device", r.status === 200 && r.data.devices === sellerDevices - 1, JSON.stringify(r.data));
 }
+
+// --- pay on delivery / meetup & inspect ---
+{
+  r = await seller("/api/products", { method: "POST", body: { name: `POD Shoes ${stamp}`, price: 10000, category: "Shoes and Footwear", stock: 10, images: [], isAvailable: true } });
+  const podProduct = r.data.product;
+  check("POD product listed", r.status === 201);
+  // default payment method
+  r = await buyer("/api/orders", { method: "POST", body: { productId: podProduct.id, quantity: 1,
+    buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection",
+    idempotencyKey: `pod-${stamp}` } });
+  check("order defaults to pay_on_delivery", r.status === 201 && r.data.order.paymentMethod === "pay_on_delivery", JSON.stringify(r.data).slice(0, 200));
+  const podOrder = r.data.order;
+  // seller accepts with delivery fee + meetup proposal
+  const meetTime = new Date(Date.now() + 3600_000).toISOString();
+  r = await seller(`/api/orders/${podOrder.id}`, { method: "PATCH", body: { status: "accepted",
+    deliveryFee: 500, meetupPlace: "LASUSTECH main gate", meetupTime: meetTime } });
+  check("POD accept sets delivery fee + recalculates total", r.data.order.deliveryFee === 500 && r.data.order.total === 10500, JSON.stringify(r.data.order));
+  check("POD meetup proposed by seller, seller confirmed", r.data.order.meetup?.place === "LASUSTECH main gate" && r.data.order.meetup.sellerConfirmed === true && r.data.order.meetup.buyerConfirmed === false);
+  // payment proof blocked for POD
+  r = await buyer(`/api/orders/${podOrder.id}/payment-proof`, { method: "POST", body: { imageDataUrl: tinyImg } });
+  check("POD payment-proof upload blocked (409)", r.status === 409, `got ${r.status}`);
+  // buyer counter-proposes, seller confirms -> both confirmed
+  r = await buyer(`/api/orders/${podOrder.id}/meetup`, { method: "POST", body: { action: "propose",
+    place: "School library entrance", time: meetTime } });
+  check("buyer can propose meetup change", r.status === 200 && r.data.order.meetup.place === "School library entrance" && r.data.order.meetup.buyerConfirmed === true);
+  r = await seller(`/api/orders/${podOrder.id}/meetup`, { method: "POST", body: { action: "confirm" } });
+  check("both confirm -> meetup_confirmed", r.data.order.status === "meetup_confirmed", JSON.stringify(r.data.order).slice(0, 200));
+  // handover code only visible to buyer
+  r = await buyer(`/api/orders/${podOrder.id}`);
+  const code = r.data.order.handoverCode;
+  check("buyer sees 4-digit handover code", /^\d{4}$/.test(code || ""), String(code));
+  r = await seller(`/api/orders/${podOrder.id}`);
+  check("seller never sees handover code", !r.data.order.handoverCode);
+  // wrong code, then buyer receipt, then correct code -> completed
+  const wrongCode = code === "0000" ? "1111" : "0000";
+  r = await seller(`/api/orders/${podOrder.id}/handover`, { method: "POST", body: { code: wrongCode } });
+  check("wrong handover code rejected", r.status === 400, `got ${r.status}`);
+  r = await buyer(`/api/orders/${podOrder.id}/handover`, { method: "POST", body: { code } });
+  check("buyer cannot enter handover code (403)", r.status === 403, `got ${r.status}`);
+  r = await buyer(`/api/orders/${podOrder.id}/meetup`, { method: "POST", body: { action: "confirm_receipt" } });
+  check("buyer confirms receipt (not completed until code)", r.data.order.buyerReceiptConfirmed === true && r.data.order.status === "meetup_confirmed");
+  r = await seller(`/api/orders/${podOrder.id}/handover`, { method: "POST", body: { code } });
+  check("correct handover code completes order", r.data.order.status === "completed", JSON.stringify(r.data.order).slice(0, 200));
+  r = await buyer(`/api/orders/${podOrder.id}/review`, { method: "POST", body: { rating: 5, text: "Inspected and paid at meetup" } });
+  check("POD completed order review is verified_order", r.status === 201 && r.data.review.kind === "verified_order");
+
+  // cancel after both confirm requires reason
+  r = await buyer("/api/orders", { method: "POST", body: { productId: podProduct.id, quantity: 1,
+    buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection", paymentMethod: "pay_on_delivery",
+    idempotencyKey: `pod-cancel-${stamp}` } });
+  const cancelOrder = r.data.order;
+  await seller(`/api/orders/${cancelOrder.id}`, { method: "PATCH", body: { status: "accepted", deliveryFee: 0,
+    meetupPlace: "Main gate", meetupTime: meetTime } });
+  await buyer(`/api/orders/${cancelOrder.id}/meetup`, { method: "POST", body: { action: "confirm" } });
+  r = await buyer(`/api/orders/${cancelOrder.id}/meetup`, { method: "POST", body: { action: "cancel", reason: "" } });
+  check("cancel after confirm without reason blocked", r.status === 400, `got ${r.status}`);
+  r = await buyer(`/api/orders/${cancelOrder.id}/meetup`, { method: "POST", body: { action: "cancel", reason: "Changed my mind" } });
+  check("cancel after confirm with reason recorded", r.data.order.status === "cancelled" && r.data.order.cancelledAfterConfirm === true);
+
+  // no-show report (meetup time in the past)
+  r = await buyer("/api/orders", { method: "POST", body: { productId: podProduct.id, quantity: 1,
+    buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection", paymentMethod: "pay_on_delivery",
+    idempotencyKey: `pod-noshow-${stamp}` } });
+  const nsOrder = r.data.order;
+  const pastTime = new Date(Date.now() - 3600_000).toISOString();
+  await seller(`/api/orders/${nsOrder.id}`, { method: "PATCH", body: { status: "accepted", deliveryFee: 0,
+    meetupPlace: "Main gate", meetupTime: pastTime } });
+  await buyer(`/api/orders/${nsOrder.id}/meetup`, { method: "POST", body: { action: "confirm" } });
+  r = await seller(`/api/orders/${nsOrder.id}/meetup`, { method: "POST", body: { action: "report_no_show", reason: "Waited 40 minutes" } });
+  check("seller reports buyer no-show -> disputed", r.data.order.status === "disputed" && !!r.data.order.noShow, JSON.stringify(r.data.order).slice(0, 200));
+
+  // not as described at meetup
+  r = await buyer("/api/orders", { method: "POST", body: { productId: podProduct.id, quantity: 1,
+    buyerName: "Test Buyer", buyerPhone: "08030000000", fulfilment: "collection", paymentMethod: "pay_on_delivery",
+    idempotencyKey: `pod-nad-${stamp}` } });
+  const nadOrder = r.data.order;
+  await seller(`/api/orders/${nadOrder.id}`, { method: "PATCH", body: { status: "accepted", deliveryFee: 0,
+    meetupPlace: "Main gate", meetupTime: meetTime } });
+  await buyer(`/api/orders/${nadOrder.id}/meetup`, { method: "POST", body: { action: "confirm" } });
+  r = await buyer(`/api/orders/${nadOrder.id}/meetup`, { method: "POST", body: { action: "report_not_as_described", reason: "Different colour from listing" } });
+  check("buyer reports not-as-described -> disputed, no payment", r.data.order.status === "disputed");
+  // reliability visible on store
+  r = await anon(`/api/stores/${store.slug}`);
+  check("store reliability counts completed orders", r.data.store.reliability.completedOrders >= 2, JSON.stringify(r.data.store.reliability));
+}
+
+// --- shareable review links ---
+{
+  r = await anon(`/api/review-store/${store.slug}`);
+  check("review link page data public", r.status === 200 && r.data.store.slug === store.slug && r.data.me === null);
+  const anonReview = client();
+  r = await anonReview(`/api/review-store/${store.slug}`, { method: "POST", body: { rating: 5, text: "anon" } });
+  check("anonymous cannot review (401, signup required)", r.status === 401, `got ${r.status}`);
+  r = await seller(`/api/review-store/${store.slug}`, { method: "POST", body: { rating: 5, text: "my own store" } });
+  check("seller cannot review own store (403)", r.status === 403, `got ${r.status}`);
+  // store already has verified 5-star reviews; add 1-star customer review -> weighted
+  r = await buyerB(`/api/review-store/${store.slug}`, { method: "POST", body: { rating: 1, text: "Bought offline before" } });
+  check("customer review via link created", r.status === 201 && r.data.review.kind === "customer", JSON.stringify(r.data));
+  r = await anon(`/api/review-store/${store.slug}`);
+  const s1 = r.data.store;
+  check("review counts split by type", s1.customerReviewCount === 1 && s1.verifiedReviewCount >= 1, JSON.stringify(s1));
+  const expected = Math.round(((s1.verifiedReviewCount * 5 * 2) + 1) / (s1.verifiedReviewCount * 2 + 1) * 10) / 10;
+  check("overall rating weights verified reviews double", s1.rating === expected, `${s1.rating} vs ${expected}`);
+  check("reviews labelled by kind", r.data.reviews.every((x) => ["verified_order", "customer"].includes(x.kind)));
+  // duplicate edits instead of creating second review
+  r = await buyerB(`/api/review-store/${store.slug}`, { method: "POST", body: { rating: 4, text: "Updated: actually good" } });
+  check("second submission edits same customer review", r.status === 200 && r.data.edited === true);
+  r = await anon(`/api/review-store/${store.slug}`);
+  check("still one customer review after edit", r.data.store.customerReviewCount === 1);
+  // seller dashboard exposes review link
+  r = await seller("/api/seller/dashboard");
+  check("seller dashboard has shareable review link", r.data.reviewLink === `https://vibemarket.com.ng/review/${store.slug}`, r.data.reviewLink);
+}
+
+// --- analytics beacon + admin analytics ---
+{
+  const anon3 = client();
+  r = await anon3("/api/analytics/beacon", { method: "POST", body: { path: "/", referrer: "https://www.google.com/" } });
+  check("beacon tracks public home page", r.status === 200 && r.data.tracked === true, JSON.stringify(r.data));
+  r = await anon3("/api/analytics/beacon", { method: "POST", body: { path: `/product/${product.id}` } });
+  check("beacon tracks product page", r.data.tracked === true);
+  r = await anon3("/api/analytics/beacon", { method: "POST", body: { path: "/explore?search=sneakers&category=Shoes%20and%20Footwear" } });
+  check("beacon tracks explore search", r.data.tracked === true);
+  for (const priv of ["/admin", "/orders", "/messages", "/profile", "/api/orders"]) {
+    r = await anon3("/api/analytics/beacon", { method: "POST", body: { path: priv } });
+    check(`beacon does not track private ${priv}`, r.data.tracked === false, JSON.stringify(r.data));
+  }
+  r = await buyer("/api/admin/analytics");
+  check("normal user analytics 403", r.status === 403, `got ${r.status}`);
+  if (CLAIM) {
+    r = await admin("/api/admin/analytics");
+    check("full admin analytics loads", r.status === 200 && !!r.data.analytics, JSON.stringify(r.data).slice(0, 200));
+    const a = r.data.analytics;
+    check("analytics counts tracked page views", a.traffic.last30.pageViews >= 3 && a.traffic.today.visitors >= 1, JSON.stringify(a.traffic.today));
+    check("analytics funnel + top searches real", a.funnel30.orders >= 1 && a.topSearches.some((x) => x.name === "sneakers"), JSON.stringify(a.topSearches));
+    check("analytics trust counts reviews by type", a.trust.customerReviews >= 1 && a.trust.verifiedReviews >= 1, JSON.stringify(a.trust));
+    check("analytics completed order value labelled", typeof a.orders.completedOrderValue30 === "number" && /not platform revenue/.test(a.note));
+    // sub-admin (buyerB was promoted earlier) cannot see analytics
+    r = await buyerB("/api/admin/analytics");
+    check("sub-admin analytics 403 (full admin only)", r.status === 403, `got ${r.status}`);
+    // admin review moderation
+    r = await admin("/api/admin/reviews");
+    const cust = r.data.reviews.find((x) => x.kind === "customer");
+    check("admin sees reviews with kind labels", !!cust);
+    r = await admin(`/api/admin/reviews/${cust.id}`, { method: "DELETE", body: { reason: "E2E cleanup" } });
+    check("admin removes review", r.status === 200);
+    r = await admin("/api/admin/audit");
+    check("review removal audit-logged", r.data.auditLog.some((x) => x.action === "review.remove"));
+  }
+}
+
+// --- admin link visibility data ---
+{
+  r = await buyer("/api/bootstrap");
+  check("normal user has no adminRole (no Admin link)", !r.data.user.adminRole);
+  if (CLAIM) {
+    r = await admin("/api/bootstrap");
+    check("full admin bootstrap exposes adminRole for Admin link", r.data.user.adminRole === "full_admin");
+    r = await buyerB("/api/bootstrap");
+    check("sub-admin bootstrap exposes adminRole for Admin link", r.data.user.adminRole === "sub_admin");
+  }
+}
+
 
 console.log(results.join("\n"));
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -28,6 +28,7 @@ function ensureSeed(db: DB): DB {
   db.auditLog = db.auditLog || []; db.settings = db.settings || {};
   db.conversations = db.conversations || []; db.messages = db.messages || [];
   db.pushSubscriptions = db.pushSubscriptions || [];
+  db.analyticsEvents = db.analyticsEvents || [];
   return db;
 }
 async function readRaw(): Promise<DB> {

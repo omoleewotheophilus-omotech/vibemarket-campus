@@ -5,6 +5,7 @@ import { createSession, currentUser, destroySession, hashPassword, isEmailVerifi
 import { emailVerificationEnabled, passwordResetEmail, sendMail, verificationEmail } from "@/lib/mail";
 import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
 import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
+import { reliability, reviewSummary } from "@/lib/trust";
 
 export const dynamic = "force-dynamic";
 const now = () => new Date().toISOString();
@@ -60,14 +61,45 @@ function notify(db: DB, userId: string, title: string, message: string, link?: s
   queuePush(userId, { title, body: pushBody || "Open VibeMarket to see the details.", url: link || "/notifications" });
 }
 const publicStore = (s: Store) => ({ ...s });
+function enrichStore(db: DB, s: Store) {
+  const summary = reviewSummary(db.reviews.filter((r) => r.storeId === s.id));
+  return { ...publicStore(s), rating: summary.rating, reviewCount: summary.total,
+    verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
+    reliability: reliability(db, s.ownerId),
+    productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length };
+}
 function enrichProduct(db: DB, p: Product) {
   const store = db.stores.find((s) => s.id === p.storeId);
   const reviews = db.reviews.filter((r) => r.productId === p.id);
+  const summary = reviewSummary(reviews);
+  const storeSummary = store ? reviewSummary(db.reviews.filter((r) => r.storeId === store.id)) : null;
   return { ...p, storeName: store?.name || "Store", storeSlug: store?.slug || "",
     storeLogoUrl: store?.logoUrl || "", storeVerified: !!store?.verified,
-    reviewCount: reviews.length,
-    rating: reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null,
+    reviewCount: summary.total, rating: summary.rating,
+    verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
+    storeRating: storeSummary?.rating ?? null, storeReviewCount: storeSummary?.total ?? 0,
+    storeReliability: store ? reliability(db, store.ownerId) : null,
     saves: db.savedProducts.filter((x) => x.productId === p.id).length };
+}
+const publicReview = (db: DB, r: DB["reviews"][number]) => ({
+  ...r, kind: r.kind || "verified_order",
+  buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer",
+});
+/** 4-digit handover code, derived from order id + version + server secret.
+ *  Never stored; only ever returned to the buyer of that order. */
+function handoverCode(o: Order): string {
+  const secret = process.env.AUTH_SECRET || "dev-only-secret-change-me";
+  const h = crypto.createHmac("sha256", secret)
+    .update(`handover:${o.id}:${o.handoverCodeVersion || 0}`).digest();
+  return String(h.readUInt32BE(0) % 10000).padStart(4, "0");
+}
+const isPOD = (o: Order) => o.paymentMethod === "pay_on_delivery";
+/** Strip anything the other party must not see (handover code internals). */
+function publicOrder(o: Order, viewerId: string) {
+  const { handoverCodeVersion: _v, handoverAttempts: _a, ...rest } = o as any;
+  return { ...rest,
+    ...(isPOD(o) && o.status === "meetup_confirmed" && o.buyerId === viewerId
+      ? { handoverCode: handoverCode(o) } : {}) };
 }
 
 async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
@@ -103,8 +135,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const stores = [...db.stores].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return ok({ recent: byNew.slice(0, 12).map((p) => enrichProduct(db, p)),
         popular: popular.slice(0, 12).map((p) => enrichProduct(db, p)),
-        stores: stores.slice(0, 12).map((s) => ({ ...publicStore(s),
-          productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length })),
+        stores: stores.slice(0, 12).map((s) => enrichStore(db, s)),
         categoryCounts: CATEGORIES.map((c) => ({ name: c, count: avail.filter((p) => p.category === c).length })),
         campuses: db.campuses });
     }
@@ -138,8 +169,8 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const store = db.stores.find((s) => s.id === p.storeId);
       const related = db.products.filter((x) => x.id !== p.id && x.category === p.category && x.isAvailable)
         .slice(0, 8).map((x) => enrichProduct(db, x));
-      return ok({ product: enrichProduct(db, p), store: store ? publicStore(store) : null, related,
-        reviews: db.reviews.filter((r) => r.productId === p.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      return ok({ product: enrichProduct(db, p), store: store ? enrichStore(db, store) : null, related,
+        reviews: db.reviews.filter((r) => r.productId === p.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => publicReview(db, r)),
         savedByMe: user ? db.savedProducts.some((s) => s.userId === user.id && s.productId === p.id) : false });
     }
     if (parts[0] === "products" && parts[2] === "view" && method === "POST") {
@@ -156,16 +187,83 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       if (search) list = list.filter((s) => s.name.toLowerCase().includes(search) || s.description.toLowerCase().includes(search));
       if (q.get("campus")) list = list.filter((s) => s.campusId === q.get("campus"));
       if (q.get("category")) list = list.filter((s) => s.category === q.get("category"));
-      return ok({ stores: list.map((s) => ({ ...publicStore(s),
-        productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length })) });
+      return ok({ stores: list.map((s) => enrichStore(db, s)) });
     }
     if (parts[0] === "stores" && parts.length === 2 && method === "GET") {
       const db = await readDB();
       const store = db.stores.find((s) => s.slug === parts[1]);
       if (!store) return err("Store not found", 404);
-      return ok({ store: publicStore(store),
+      return ok({ store: enrichStore(db, store),
         products: db.products.filter((p) => p.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((p) => enrichProduct(db, p)),
-        reviews: db.reviews.filter((r) => r.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+        reviews: db.reviews.filter((r) => r.storeId === store.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => publicReview(db, r)) });
+    }
+
+    // ---------- analytics beacon (public pages only, privacy-respecting) ----------
+    if (route === "analytics/beacon" && method === "POST") {
+      const rawPath = str(body.path, 500);
+      let pathname = "", searchParams = new URLSearchParams();
+      try { const u = new URL(rawPath, "https://vibemarket.com.ng");
+        pathname = u.pathname; searchParams = u.searchParams; } catch { return ok({ ok: false }); }
+      const PRIVATE = ["/admin", "/api", "/profile", "/orders", "/messages", "/saved",
+        "/notifications", "/sell", "/verify-email", "/login", "/register",
+        "/forgot-password", "/reset-password", "/offline"];
+      if (!pathname || PRIVATE.some((p) => pathname === p || pathname.startsWith(p + "/")))
+        return ok({ ok: false, tracked: false }); // never track private pages
+      const day = now().slice(0, 10);
+      const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+      const ua = req.headers.get("user-agent") || "";
+      if (/bot|crawl|spider|preview/i.test(ua)) return ok({ ok: false, tracked: false });
+      // Rotating daily hash: same visitor counts once per day, no raw IP stored.
+      const visitorHash = sha256(`${day}:${ip}:${ua}:${process.env.AUTH_SECRET || "dev"}`).slice(0, 24);
+      const ref = str(body.referrer, 500);
+      let referrerType = "direct";
+      try { if (ref) { const host = new URL(ref).hostname;
+        referrerType = host.includes("vibemarket") ? "internal"
+          : host.includes("google") ? "google"
+          : host.includes("facebook") || host.includes("fb.") ? "facebook"
+          : host.includes("whatsapp") ? "whatsapp"
+          : host.includes("instagram") ? "instagram" : "other"; } } catch { referrerType = "other"; }
+      await mutate((db) => {
+        db.analyticsEvents = db.analyticsEvents || [];
+        let pathType = "other", productId: string | undefined, storeId: string | undefined,
+          category: string | undefined, campusId: string | undefined;
+        if (pathname === "/") pathType = "home";
+        else if (pathname === "/explore") { pathType = "explore";
+          category = searchParams.get("category") || undefined;
+          campusId = searchParams.get("campus") || undefined; }
+        else if (pathname === "/stores") pathType = "stores";
+        else if (pathname.startsWith("/product/")) { pathType = "product";
+          const p = db.products.find((x) => x.id === pathname.split("/")[2]);
+          if (p) { productId = p.id; storeId = p.storeId; category = p.category; campusId = p.campusId; } }
+        else if (pathname.startsWith("/store/")) { pathType = "store";
+          const st = db.stores.find((x) => x.slug === pathname.split("/")[2]);
+          if (st) { storeId = st.id; category = st.category; campusId = st.campusId; } }
+        else if (pathname.startsWith("/review/")) pathType = "review";
+        const search = (searchParams.get("search") || "").trim().toLowerCase().slice(0, 80) || undefined;
+        db.analyticsEvents.push({ id: newId(), day, pathType, productId, storeId,
+          category, campusId, search, referrerType, visitorHash, createdAt: now() });
+        // Retention: 90 days, hard cap so the JSON document stays lean.
+        const cutoff = new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10);
+        db.analyticsEvents = db.analyticsEvents.filter((e) => e.day >= cutoff).slice(-30000);
+      });
+      return ok({ ok: true, tracked: true });
+    }
+
+    // ---------- shareable review link (public read) ----------
+    if (parts[0] === "review-store" && parts.length === 2 && method === "GET") {
+      const db = await readDB();
+      const store = db.stores.find((s) => s.slug === parts[1]);
+      if (!store) return err("Store not found", 404);
+      const mine = user ? db.reviews.find((r) => r.storeId === store.id &&
+        r.buyerId === user.id && r.kind === "customer") : undefined;
+      return ok({ store: enrichStore(db, store),
+        reviews: db.reviews.filter((r) => r.storeId === store.id)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50)
+          .map((r) => publicReview(db, r)),
+        me: user ? { id: user.id, name: user.name, emailVerified: isEmailVerified(user),
+          isOwner: store.ownerId === user.id } : null,
+        myReview: mine ? publicReview(db, mine) : null,
+        emailVerificationRequired: emailVerificationEnabled() });
     }
 
     // ---------- auth ----------
@@ -456,11 +554,15 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const db = await readDB();
       const products = db.products.filter((p) => p.sellerId === user.id);
       const orders = db.orders.filter((o) => o.sellerId === user.id);
-      return ok({ store: db.stores.find((s) => s.ownerId === user.id) || null, stats: {
+      const store = db.stores.find((s) => s.ownerId === user.id) || null;
+      const summary = store ? reviewSummary(db.reviews.filter((r) => r.storeId === store.id)) : null;
+      return ok({ store, stats: {
         totalProducts: products.length, availableProducts: products.filter((p) => p.isAvailable).length,
         totalOrders: orders.length, pendingOrders: orders.filter((o) => o.status === "pending_acceptance").length,
         completedOrders: orders.filter((o) => o.status === "completed").length,
-        productViews: products.reduce((a, p) => a + p.views, 0) } });
+        productViews: products.reduce((a, p) => a + p.views, 0) },
+        reviewLink: store ? `https://vibemarket.com.ng/review/${store.slug}` : null,
+        reviewSummary: summary, reliability: reliability(db, user.id) });
     }
 
     // ---------- orders ----------
@@ -472,6 +574,8 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) return err("Enter a valid quantity.");
       if (!str(body.buyerName, 120) || !str(body.buyerPhone, 40)) return err("Your name and phone number are required.");
       if (!["delivery", "collection"].includes(body.fulfilment)) return err("Choose delivery or campus collection.");
+      const paymentMethod = body.paymentMethod === "pay_before_delivery"
+        ? "pay_before_delivery" : "pay_on_delivery"; // default + recommended
       const result = await mutate((db) => {
         const existing = db.orders.find((o) => o.buyerId === user.id && o.idempotencyKey === idempotencyKey);
         if (existing) return { order: existing, duplicate: true };
@@ -487,6 +591,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           total: p.price * quantity, // always calculated server-side from current price
           buyerName: str(body.buyerName, 120), buyerPhone: str(body.buyerPhone, 40),
           fulfilment: body.fulfilment, address: str(body.address, 500), message: str(body.message, 1000),
+          paymentMethod, deliveryFee: paymentMethod === "pay_on_delivery" ? undefined : 0,
           status: "pending_acceptance", idempotencyKey,
           statusHistory: [{ status: "pending_acceptance", at: now(), by: user.id }],
           createdAt: now(), updatedAt: now() };
@@ -503,14 +608,17 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const asSeller = q.get("as") === "seller";
       const list = db.orders.filter((o) => asSeller ? o.sellerId === user.id : o.buyerId === user.id)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      return ok({ orders: list.map((o) => ({ ...o, paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined, storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
+      return ok({ orders: list.map((o) => ({ ...publicOrder(o, user.id), paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined, storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
     }
     if (parts[0] === "orders" && parts.length === 2 && method === "GET") {
       const db = await readDB();
       const o = db.orders.find((x) => x.id === parts[1]);
       if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return err("Order not found", 404);
-      return ok({ order: { ...o, storeName: db.stores.find((s) => s.id === o.storeId)?.name || "",
-        storeSlug: db.stores.find((s) => s.id === o.storeId)?.slug || "" },
+      const store = db.stores.find((s) => s.id === o.storeId);
+      return ok({ order: { ...publicOrder(o, user.id), storeName: store?.name || "",
+        storeSlug: store?.slug || "", storeVerified: !!store?.verified,
+        sellerReliability: reliability(db, o.sellerId), buyerReliability: reliability(db, o.buyerId),
+        sellerCompletedOrders: db.orders.filter((x) => x.sellerId === o.sellerId && x.status === "completed").length },
         isBuyer: o.buyerId === user.id, isSeller: o.sellerId === user.id,
         hasReview: db.reviews.some((r) => r.orderId === o.id) });
     }
@@ -521,12 +629,13 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         const isSeller = o.sellerId === user.id;
         // Payment instructions only (no status change): seller, after acceptance.
         if (body.paymentInstructions !== undefined && !body.status) {
+          if (isPOD(o)) return { error: "This is a pay-on-delivery order — the buyer pays at the meetup after inspecting. No payment instructions needed.", status: 409 };
           if (!isSeller) return { error: "Only the seller can add payment instructions.", status: 403 };
           if (!["accepted", "awaiting_payment"].includes(o.status))
             return { error: "Accept the order before adding payment instructions.", status: 409 };
           o.paymentInstructions = str(body.paymentInstructions, 2000); o.updatedAt = now();
           notify(db, o.buyerId, "Payment instructions added", `The seller added payment instructions for order ${o.reference}.`, `/orders/${o.id}`, `Payment instructions are ready for your ${o.productName} order.`);
-          return { order: o };
+          return { order: publicOrder(o, user.id) };
         }
         const next = body.status as OrderStatus;
         const rule = ORDER_TRANSITIONS[next];
@@ -534,6 +643,21 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         if (rule.actor === "seller" && !isSeller) return { error: "Only the seller can do this.", status: 403 };
         if (rule.actor === "buyer" && o.buyerId !== user.id) return { error: "Only the buyer can do this.", status: 403 };
         if (!rule.from.includes(o.status)) return { error: `Cannot move from ${o.status} to ${next}.`, status: 409 };
+        if (isPOD(o) && ["awaiting_payment", "payment_confirmed", "ready_for_collection", "dispatched"].includes(next))
+          return { error: "This is a pay-on-delivery order. Agree and confirm the meetup instead — the buyer pays after inspecting.", status: 409 };
+        if (isPOD(o) && next === "completed")
+          return { error: "Pay-on-delivery orders complete with the buyer's handover code at the meetup.", status: 409 };
+        if (next === "accepted" && isPOD(o)) {
+          const fee = body.deliveryFee === undefined ? 0 : Number(body.deliveryFee);
+          if (!Number.isFinite(fee) || fee < 0 || fee > 100000)
+            return { error: "Enter a valid delivery fee in ₦ (0 for a free campus meetup).", status: 400 };
+          o.deliveryFee = Math.round(fee);
+          o.total = o.unitPrice * o.quantity + o.deliveryFee; // server-side recalculation
+          const place = str(body.meetupPlace, 200), time = str(body.meetupTime, 60);
+          if (place && time && !Number.isNaN(Date.parse(time)))
+            o.meetup = { place, time: new Date(time).toISOString(), proposedBy: user.id,
+              buyerConfirmed: false, sellerConfirmed: true };
+        }
         if (next === "rejected") o.rejectionReason = str(body.rejectionReason, 500);
         if (next === "awaiting_payment" && o.status === "payment_proof_submitted") {
           o.proofRejectionNote = str(body.proofRejectionNote, 500) || "Seller could not confirm this payment yet. Please check and re-upload your screenshot.";
@@ -549,8 +673,169 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
           payment_confirmed: "Payment confirmed by seller", ready_for_collection: "Ready for collection",
           dispatched: "Order dispatched", completed: "Order completed", cancelled: "Order cancelled",
           disputed: "Problem reported on order" };
-        notify(db, other, titles[next] || "Order updated", `Order ${o.reference} (${o.productName}) is now: ${next.replaceAll("_", " ")}.`, `/orders/${o.id}`, `Your ${o.productName} order: ${next.replaceAll("_", " ")}.`);
-        return { order: o };
+        if (next === "accepted" && isPOD(o))
+          notify(db, o.buyerId, "Order accepted — pay on delivery",
+            `Seller accepted order ${o.reference}. Delivery fee: ₦${(o.deliveryFee || 0).toLocaleString("en-NG")}, total to pay at meetup: ₦${o.total.toLocaleString("en-NG")}.${o.meetup ? ` Proposed meetup: ${o.meetup.place}. Confirm it on the order page.` : " Agree a meetup place and time on the order page."}`,
+            `/orders/${o.id}`, `Seller accepted your ${o.productName} order. Confirm the meetup to lock it in.`);
+        else
+          notify(db, other, titles[next] || "Order updated", `Order ${o.reference} (${o.productName}) is now: ${next.replaceAll("_", " ")}.`, `/orders/${o.id}`, `Your ${o.productName} order: ${next.replaceAll("_", " ")}.`);
+        return { order: publicOrder(o, user.id) };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result);
+    }
+    // ---------- pay on delivery: meetup agreement + handover ----------
+    if (parts[0] === "orders" && parts[2] === "meetup" && method === "POST") {
+      const action = str(body.action, 40);
+      const result = await mutate((db) => {
+        const o = db.orders.find((x) => x.id === parts[1]);
+        if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return { error: "Order not found", status: 404 };
+        if (!isPOD(o)) return { error: "This order is not pay on delivery.", status: 409 };
+        const isSeller = o.sellerId === user.id;
+        const other = isSeller ? o.buyerId : o.sellerId;
+        const bothConfirmed = !!o.meetup?.buyerConfirmed && !!o.meetup?.sellerConfirmed;
+
+        if (action === "propose") {
+          if (o.status !== "accepted") return { error: "Meetup can only be agreed after the seller accepts.", status: 409 };
+          const place = str(body.place, 200), time = str(body.time, 60);
+          if (!place || !time || Number.isNaN(Date.parse(time)))
+            return { error: "Enter a meetup place and a valid date/time.", status: 400 };
+          o.meetup = { place, time: new Date(time).toISOString(), proposedBy: user.id,
+            buyerConfirmed: !isSeller, sellerConfirmed: isSeller };
+          o.updatedAt = now();
+          notify(db, other, "Meetup proposed",
+            `${isSeller ? "Seller" : "Buyer"} proposed meeting at ${place} for order ${o.reference}. Confirm or suggest a change.`,
+            `/orders/${o.id}`, `Meetup proposed for your ${o.productName} order. Tap to confirm.`);
+          return { order: publicOrder(o, user.id) };
+        }
+        if (action === "confirm") {
+          if (o.status !== "accepted" || !o.meetup)
+            return { error: "There is no meetup proposal to confirm yet.", status: 409 };
+          if (isSeller) o.meetup.sellerConfirmed = true; else o.meetup.buyerConfirmed = true;
+          o.updatedAt = now();
+          if (o.meetup.buyerConfirmed && o.meetup.sellerConfirmed) {
+            o.meetup.confirmedAt = now();
+            o.status = "meetup_confirmed";
+            o.statusHistory.push({ status: "meetup_confirmed", at: now(), by: user.id,
+              note: `Meetup agreed: ${o.meetup.place}` });
+            notify(db, o.buyerId, "Meetup confirmed ✓",
+              `Meet at ${o.meetup.place}. Inspect the product, pay the seller ₦${o.total.toLocaleString("en-NG")}, then give them your 4-digit handover code from the order page.`,
+              `/orders/${o.id}`, "Meetup confirmed. Your handover code is on the order page.");
+            notify(db, o.sellerId, "Meetup confirmed ✓",
+              `Meet the buyer at ${o.meetup.place}. After they inspect and pay ₦${o.total.toLocaleString("en-NG")}, ask for their 4-digit handover code and enter it to complete the order.`,
+              `/orders/${o.id}`, "Meetup confirmed. Enter the buyer's handover code after payment.");
+          } else {
+            notify(db, other, "Meetup confirmed by " + (isSeller ? "seller" : "buyer"),
+              `Please confirm the meetup for order ${o.reference} at ${o.meetup.place} to lock it in.`,
+              `/orders/${o.id}`, `Confirm the meetup for your ${o.productName} order.`);
+          }
+          return { order: publicOrder(o, user.id) };
+        }
+        if (action === "confirm_receipt") {
+          if (isSeller) return { error: "Only the buyer confirms receipt.", status: 403 };
+          if (o.status !== "meetup_confirmed") return { error: "Receipt can be confirmed at the meetup.", status: 409 };
+          o.buyerReceiptConfirmed = true; o.updatedAt = now();
+          if (o.sellerHandoverConfirmed) {
+            o.status = "completed";
+            o.statusHistory.push({ status: "completed", at: now(), by: user.id, note: "Buyer confirmed receipt" });
+            notify(db, o.sellerId, "Order completed ✓", `Order ${o.reference} is completed. Thank you!`,
+              `/orders/${o.id}`, `Your ${o.productName} order is completed.`);
+          } else {
+            notify(db, o.sellerId, "Buyer confirmed receipt",
+              `Buyer confirmed receipt for order ${o.reference}. Enter their handover code to complete the order.`,
+              `/orders/${o.id}`, "Buyer confirmed receipt — enter the handover code to complete.");
+          }
+          return { order: publicOrder(o, user.id) };
+        }
+        if (action === "regenerate_code") {
+          if (isSeller) return { error: "Only the buyer can regenerate the handover code.", status: 403 };
+          if (o.status !== "meetup_confirmed") return { error: "No active handover code.", status: 409 };
+          o.handoverCodeVersion = (o.handoverCodeVersion || 0) + 1;
+          o.handoverAttempts = 0; o.handoverLocked = false; o.updatedAt = now();
+          return { order: publicOrder(o, user.id) };
+        }
+        if (action === "cancel") {
+          const reason = str(body.reason, 500);
+          if (!["accepted", "meetup_confirmed"].includes(o.status))
+            return { error: "This order cannot be cancelled now.", status: 409 };
+          if (bothConfirmed && !reason)
+            return { error: "Both sides confirmed this meetup, so a cancellation reason is required.", status: 400 };
+          o.status = "cancelled"; o.cancellationReason = reason || undefined;
+          o.cancelledBy = user.id; o.cancelledAfterConfirm = bothConfirmed; o.updatedAt = now();
+          o.statusHistory.push({ status: "cancelled", at: now(), by: user.id, note: reason || undefined });
+          notify(db, other, "Order cancelled",
+            `Order ${o.reference} was cancelled by the ${isSeller ? "seller" : "buyer"}.${reason ? ` Reason: ${reason}` : ""} No payment was made through VibeMarket.`,
+            `/orders/${o.id}`, `Your ${o.productName} order was cancelled.`);
+          return { order: publicOrder(o, user.id) };
+        }
+        if (action === "report_no_show") {
+          if (o.status !== "meetup_confirmed" || !o.meetup)
+            return { error: "No-show can only be reported after both sides confirm the meetup.", status: 409 };
+          if (Date.parse(o.meetup.time) > Date.now())
+            return { error: "The agreed meetup time has not passed yet.", status: 409 };
+          const reason = str(body.reason, 500);
+          o.noShow = { reportedBy: user.id, against: other, reason: reason || undefined, at: now() };
+          o.status = "disputed"; o.disputeReason = `No-show reported by ${isSeller ? "seller" : "buyer"}${reason ? `: ${reason}` : ""}`;
+          o.updatedAt = now();
+          o.statusHistory.push({ status: "disputed", at: now(), by: user.id, note: o.disputeReason });
+          db.reports.push({ id: newId(), reporterId: user.id, targetType: "order", targetId: o.id,
+            reason: `Meetup no-show (${isSeller ? "buyer" : "seller"} did not show up)`,
+            details: reason || undefined, status: "open", createdAt: now() });
+          notify(db, other, "No-show reported",
+            `The ${isSeller ? "seller" : "buyer"} reported that you did not show up for order ${o.reference}. Admin will review. Repeated no-shows affect your reliability on VibeMarket.`,
+            `/orders/${o.id}`, "A no-show was reported on your order.");
+          return { order: publicOrder(o, user.id) };
+        }
+        if (action === "report_not_as_described") {
+          if (isSeller) return { error: "Only the buyer can report this.", status: 403 };
+          if (o.status !== "meetup_confirmed")
+            return { error: "This can be reported at the meetup, before you pay.", status: 409 };
+          const reason = str(body.reason, 500) || "Product not as described at meetup";
+          o.status = "disputed"; o.disputeReason = reason; o.updatedAt = now();
+          o.statusHistory.push({ status: "disputed", at: now(), by: user.id, note: reason });
+          db.reports.push({ id: newId(), reporterId: user.id, targetType: "order", targetId: o.id,
+            reason: "Product not as described at meetup", details: reason, status: "open", createdAt: now() });
+          notify(db, o.sellerId, "Buyer reported a problem at meetup",
+            `Buyer says the product was not as described for order ${o.reference}. No payment should be made. Admin will review.`,
+            `/orders/${o.id}`, "Buyer reported the product was not as described.");
+          return { order: publicOrder(o, user.id) };
+        }
+        return { error: "Unknown meetup action.", status: 400 };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result);
+    }
+    if (parts[0] === "orders" && parts[2] === "handover" && method === "POST") {
+      const code = str(body.code, 10).replace(/\s/g, "");
+      const result = await mutate((db) => {
+        const o = db.orders.find((x) => x.id === parts[1]);
+        if (!o || (o.buyerId !== user.id && o.sellerId !== user.id)) return { error: "Order not found", status: 404 };
+        if (o.sellerId !== user.id) return { error: "Only the seller enters the handover code.", status: 403 };
+        if (!isPOD(o) || o.status !== "meetup_confirmed")
+          return { error: "Handover code can only be entered after both sides confirm the meetup.", status: 409 };
+        if (o.handoverLocked)
+          return { error: "Too many wrong code attempts. Ask the buyer to regenerate the code on their order page.", status: 429 };
+        if (!/^\d{4}$/.test(code) || code !== handoverCode(o)) {
+          o.handoverAttempts = (o.handoverAttempts || 0) + 1;
+          if (o.handoverAttempts >= 5) o.handoverLocked = true;
+          o.updatedAt = now();
+          const left = Math.max(0, 5 - o.handoverAttempts);
+          return { error: o.handoverLocked
+            ? "Too many wrong attempts. Ask the buyer to regenerate the code."
+            : `Incorrect code. ${left} attempt${left === 1 ? "" : "s"} left.`, status: 400 };
+        }
+        o.sellerHandoverConfirmed = true; o.updatedAt = now();
+        if (o.buyerReceiptConfirmed) {
+          o.status = "completed";
+          o.statusHistory.push({ status: "completed", at: now(), by: user.id, note: "Handover code confirmed" });
+          notify(db, o.buyerId, "Order completed ✓", `Order ${o.reference} is completed. You can now review the seller.`,
+            `/orders/${o.id}`, `Your ${o.productName} order is completed.`);
+        } else {
+          notify(db, o.buyerId, "Seller confirmed handover",
+            `Seller entered your handover code for order ${o.reference}. Tap "I received my order" to finish.`,
+            `/orders/${o.id}`, "Confirm receipt to complete your order.");
+        }
+        return { order: publicOrder(o, user.id) };
       });
       if ("error" in result) return err(result.error as string, result.status as number);
       return ok(result);
@@ -564,7 +849,8 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         if (o.status !== "completed") return { error: "You can review after the order is completed.", status: 409 };
         if (db.reviews.some((r) => r.orderId === o.id)) return { error: "You already reviewed this order.", status: 409 };
         const review = { id: newId(), orderId: o.id, productId: o.productId, storeId: o.storeId,
-          buyerId: user.id, rating, text: str(body.text, 1000), createdAt: now() };
+          buyerId: user.id, buyerName: user.name, rating, text: str(body.text, 1000),
+          kind: "verified_order" as const, createdAt: now() };
         db.reviews.push(review); return { review };
       });
       if ("error" in result) return err(result.error as string, result.status as number);
@@ -578,6 +864,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const result = await mutate((db) => {
         const o = db.orders.find((x) => x.id === parts[1]);
         if (!o || o.buyerId !== user.id) return { error: "Order not found", status: 404 };
+        if (isPOD(o)) return { error: "This is a pay-on-delivery order — you pay at the meetup after inspecting, so no screenshot is needed.", status: 409 };
         if (!["accepted", "awaiting_payment"].includes(o.status))
           return { error: "You can upload payment proof after the seller accepts your order.", status: 409 };
         o.paymentProof = { dataUrl: img[0], uploadedAt: now() };
@@ -753,7 +1040,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         return ok({ users: db.users.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role,
           emailVerified: isEmailVerified(u),
           adminRole: u.adminRole || null, isSuspended: !!u.isSuspended, warnings: u.warnings || 0,
-          campusId: u.campusId, createdAt: u.createdAt,
+          campusId: u.campusId, createdAt: u.createdAt, reliability: reliability(db, u.id),
           storeName: db.stores.find((s) => s.ownerId === u.id)?.name || "" })) });
       }
       if (parts[1] === "users" && parts.length === 3 && method === "PATCH") {
@@ -852,14 +1139,145 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         const db = await readDB();
         let list = db.orders.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         if (q.get("status")) list = list.filter((o) => o.status === q.get("status"));
-        return ok({ orders: list.map((o) => ({ ...o, paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined,
+        return ok({ orders: list.map((o) => ({ ...publicOrder(o, user.id), paymentProof: o.paymentProof ? { uploadedAt: o.paymentProof.uploadedAt, dataUrl: "" } : undefined,
           storeName: db.stores.find((s) => s.id === o.storeId)?.name || "" })) });
+      }
+      if (route === "admin/reviews" && method === "GET") {
+        const db = await readDB();
+        return ok({ reviews: db.reviews.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((r) => ({ ...publicReview(db, r),
+            storeName: db.stores.find((s) => s.id === r.storeId)?.name || "",
+            productName: r.productId ? db.products.find((p) => p.id === r.productId)?.name : undefined })) });
+      }
+      if (parts[1] === "reviews" && parts.length === 3 && method === "DELETE") {
+        const result = await mutate((db) => {
+          const r = db.reviews.find((x) => x.id === parts[2]);
+          if (!r) return { error: "Review not found", status: 404 };
+          db.reviews = db.reviews.filter((x) => x.id !== r.id);
+          audit(db, "review.remove", "review", r.id, str(body.reason, 500) || `${r.kind || "verified_order"} review, ${r.rating} stars`);
+          return { ok: true };
+        });
+        if ("error" in result) return err(result.error as string, result.status as number);
+        return ok(result);
+      }
+      if (route === "admin/analytics" && method === "GET") {
+        const e = fullOnly(); if (e) return e; // full admin only
+        const db = await readDB();
+        const events = db.analyticsEvents || [];
+        const dayMs = 86400_000;
+        const dayStr = (t: number) => new Date(t).toISOString().slice(0, 10);
+        const today = dayStr(Date.now());
+        const since = (days: number) => dayStr(Date.now() - (days - 1) * dayMs);
+        const inRange = (days: number) => events.filter((ev) => ev.day >= since(days));
+        const visitors = (list: typeof events) => new Set(list.map((ev) => ev.visitorHash)).size;
+        const daily = Array.from({ length: 30 }, (_, i) => {
+          const day = dayStr(Date.now() - (29 - i) * dayMs);
+          const list = events.filter((ev) => ev.day === day);
+          return { day, pageViews: list.length, visitors: visitors(list) };
+        });
+        const top = (items: (string | undefined)[], n = 8) => {
+          const counts = new Map<string, number>();
+          for (const i of items) if (i) counts.set(i, (counts.get(i) || 0) + 1);
+          return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, n)
+            .map(([name, count]) => ({ name, count }));
+        };
+        const orders30 = db.orders.filter((o) => o.createdAt.slice(0, 10) >= since(30));
+        const completed30 = orders30.filter((o) => o.status === "completed");
+        const byStatus: Record<string, number> = {};
+        for (const o of db.orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+        const productName = (id?: string) => db.products.find((p) => p.id === id)?.name;
+        const storeName = (id?: string) => db.stores.find((s) => s.id === id)?.name;
+        const campusName = (id?: string) => db.campuses.find((c) => c.id === id)?.shortName || id;
+        const activeSellerIds = new Set<string>();
+        for (const p of db.products) if (p.createdAt.slice(0, 10) >= since(30)) activeSellerIds.add(p.sellerId);
+        for (const o of orders30) activeSellerIds.add(o.sellerId);
+        for (const m of db.messages) if (m.createdAt.slice(0, 10) >= since(30)) activeSellerIds.add(m.senderId);
+        return ok({ analytics: {
+          traffic: {
+            today: { pageViews: events.filter((ev) => ev.day === today).length,
+              visitors: visitors(events.filter((ev) => ev.day === today)) },
+            last7: { pageViews: inRange(7).length, visitors: visitors(inRange(7)) },
+            last30: { pageViews: inRange(30).length, visitors: visitors(inRange(30)) },
+            daily,
+            referrers: top(inRange(30).map((ev) => ev.referrerType)),
+            pageTypes: top(inRange(30).map((ev) => ev.pathType)),
+          },
+          growth: {
+            signups7: db.users.filter((u) => u.createdAt.slice(0, 10) >= since(7)).length,
+            signups30: db.users.filter((u) => u.createdAt.slice(0, 10) >= since(30)).length,
+            newStores30: db.stores.filter((s) => s.createdAt.slice(0, 10) >= since(30)).length,
+            newProducts30: db.products.filter((p) => p.createdAt.slice(0, 10) >= since(30)).length,
+            totalUsers: db.users.length, totalStores: db.stores.length, totalProducts: db.products.length,
+            activeSellers30: [...activeSellerIds].filter((id) => db.stores.some((s) => s.ownerId === id)).length,
+          },
+          orders: {
+            total: db.orders.length, last30: orders30.length, byStatus,
+            completed30: completed30.length,
+            completionRate30: orders30.length ? Math.round((completed30.length / orders30.length) * 100) : null,
+            completedOrderValue30: completed30.reduce((a, o) => a + o.total, 0),
+            payOnDelivery30: orders30.filter((o) => o.paymentMethod === "pay_on_delivery").length,
+            payBefore30: orders30.filter((o) => o.paymentMethod !== "pay_on_delivery").length,
+          },
+          funnel30: {
+            pageViews: inRange(30).length,
+            productViews: inRange(30).filter((ev) => ev.pathType === "product").length,
+            orders: orders30.length, completed: completed30.length,
+          },
+          topProducts: top(inRange(30).map((ev) => productName(ev.productId))),
+          topStores: top(inRange(30).map((ev) => storeName(ev.storeId))),
+          topSearches: top(inRange(30).map((ev) => ev.search)),
+          topCategories: top(inRange(30).map((ev) => ev.category)),
+          topCampuses: top(inRange(30).map((ev) => ev.campusId ? campusName(ev.campusId) : undefined)),
+          trust: {
+            openReports: db.reports.filter((r) => r.status === "open").length,
+            disputedOrders: db.orders.filter((o) => o.status === "disputed").length,
+            noShows: db.orders.filter((o) => o.noShow).length,
+            verifiedReviews: db.reviews.filter((r) => r.kind !== "customer").length,
+            customerReviews: db.reviews.filter((r) => r.kind === "customer").length,
+          },
+          note: "Visitors are counted with a daily-rotating anonymous hash. No IP addresses are stored and private pages are never tracked. Completed order value is the value of orders completed on VibeMarket, not platform revenue — money never touches the platform.",
+        } });
       }
       if (route === "admin/audit" && method === "GET") {
         const db = await readDB();
         return ok({ auditLog: db.auditLog.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 200) });
       }
       return err("Not found", 404);
+    }
+
+    // ---------- customer review via shareable link ----------
+    if (parts[0] === "review-store" && parts.length === 2 && method === "POST") {
+      const gate = requireVerifiedEmail(user, "leave a review"); if (gate) return gate;
+      const rating = Number(body.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) return err("Rating must be 1–5 stars.");
+      const result = await mutate((db) => {
+        const store = db.stores.find((s) => s.slug === parts[1]);
+        if (!store) return { error: "Store not found", status: 404 };
+        if (store.ownerId === user.id) return { error: "You cannot review your own store.", status: 403 };
+        const existing = db.reviews.find((r) => r.storeId === store.id &&
+          r.buyerId === user.id && r.kind === "customer");
+        if (existing) {
+          if ((existing.editCount || 0) >= 10)
+            return { error: "You have edited this review too many times.", status: 429 };
+          existing.rating = rating; existing.text = str(body.text, 1000);
+          existing.buyerName = user.name; existing.updatedAt = now();
+          existing.editCount = (existing.editCount || 0) + 1;
+          return { review: publicReview(db, existing), edited: true };
+        }
+        const today = now().slice(0, 10);
+        const todays = db.reviews.filter((r) => r.buyerId === user.id &&
+          r.kind === "customer" && r.createdAt.slice(0, 10) === today).length;
+        if (todays >= 5) return { error: "Review limit reached for today. Please try again tomorrow.", status: 429 };
+        const review = { id: newId(), storeId: store.id, buyerId: user.id, buyerName: user.name,
+          rating, text: str(body.text, 1000), kind: "customer" as const, createdAt: now() };
+        db.reviews.push(review);
+        notify(db, store.ownerId, "New customer review",
+          `${user.name} left a ${rating}-star customer review for ${store.name} via your review link.`,
+          `/store/${store.slug}`, `New ${rating}-star review for ${store.name}.`);
+        return { review: publicReview(db, review), edited: false };
+      });
+      if ("error" in result) return err(result.error as string, result.status as number);
+      return ok(result, result.edited ? 200 : 201);
     }
 
     // ---------- notifications / reports / verification ----------

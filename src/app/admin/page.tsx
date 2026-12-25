@@ -3,9 +3,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
-import { StatusPill } from "@/components/ui";
+import { ReviewKindBadge, Stars, StatusPill } from "@/components/ui";
 
-const TABS = ["Overview", "Reports", "Users", "Listings", "Stores", "Verification", "Orders", "Audit log"] as const;
+const TABS = ["Overview", "Analytics", "Reports", "Users", "Listings", "Stores", "Verification", "Orders", "Reviews", "Audit log"] as const;
 
 export default function Admin() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
@@ -18,13 +18,16 @@ export default function Admin() {
     try {
       const stats = await api("/api/admin/stats");
       setRole(stats.adminRole);
-      const [reports, users, listings, stores, verification, orders, audit] = await Promise.all([
+      const [reports, users, listings, stores, verification, orders, audit, reviews, analytics] = await Promise.all([
         api("/api/admin/reports"), api("/api/admin/users"), api("/api/admin/listings"),
         api("/api/admin/stores"), api("/api/admin/verification"), api("/api/admin/orders"), api("/api/admin/audit"),
+        api("/api/admin/reviews"),
+        stats.adminRole === "full_admin" ? api("/api/admin/analytics").catch(() => null) : Promise.resolve(null),
       ]);
       setData({ stats: stats.stats, emailSendingConfigured: stats.emailSendingConfigured,
         reports: reports.reports, users: users.users, listings: listings.products,
-        stores: stores.stores, verification: verification.submissions, orders: orders.orders, audit: audit.auditLog });
+        stores: stores.stores, verification: verification.submissions, orders: orders.orders, audit: audit.auditLog,
+        reviews: reviews.reviews, analytics: analytics?.analytics || null });
     } catch { setDenied(true); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -51,7 +54,7 @@ export default function Admin() {
       <span className="ml-2 align-middle rounded-full bg-brand-600 px-2.5 py-1 text-[12px] font-bold text-white">
         {isFull ? "Full admin" : "Sub admin"}</span></h1>
     <nav className="mt-5 flex gap-2 overflow-x-auto pb-1 -mx-4 px-4">
-      {TABS.map((t) => <button key={t} onClick={() => setTab(t)}
+      {TABS.filter((t) => t !== "Analytics" || isFull).map((t) => <button key={t} onClick={() => setTab(t)}
         className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${tab === t ? "bg-brand-600 text-white" : "border border-brand-200 bg-white text-brand-700"}`}>{t}</button>)}
     </nav>
 
@@ -103,7 +106,10 @@ export default function Admin() {
             ? <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">Email verified</span>
             : <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Email not verified</span>}
           {u.isSuspended && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">Suspended</span>}</p>
-        <p className="text-[13px] text-muted mt-0.5">{u.role}{u.storeName ? ` · ${u.storeName}` : ""} · {u.campusId} · warnings: {u.warnings}</p>
+        <p className="text-[13px] text-muted mt-0.5">{u.role}{u.storeName ? ` · ${u.storeName}` : ""} · {u.campusId} · warnings: {u.warnings}
+          {u.reliability && <> · completed orders: {u.reliability.completedOrders} · no-shows: {u.reliability.noShows}
+            · cancelled after confirm: {u.reliability.cancelledAfterConfirm}
+            {u.reliability.warning && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">⚠ reliability warning</span>}</>}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {!u.adminRole && <>
             <button className={btn} onClick={() => act(() => patch(`/api/admin/users/${u.id}`, { action: "warn", reason: prompt("Warning reason:") || "" }))}>Warn</button>
@@ -171,6 +177,103 @@ export default function Admin() {
         <span className="min-w-0 flex-1"><span className="font-bold">{o.productName}</span>
           <span className="block text-[13px] text-muted">{o.reference} · {o.storeName} · {o.buyerName} · {formatNaira(o.total)}</span></span>
         <StatusPill status={o.status} /></Link>)}
+    </div>}
+
+    {tab === "Analytics" && isFull && (() => {
+      const a = data.analytics;
+      if (!a) return <p className="mt-4 text-muted">Analytics could not be loaded.</p>;
+      const card = (t: string, v: any, sub?: string) =>
+        <div key={t} className="rounded-lg border border-line bg-white p-5 shadow-card">
+          <p className="text-3xl font-bold text-brand-700">{v ?? "—"}</p>
+          <p className="text-sm text-muted mt-1">{t}</p>
+          {sub && <p className="text-[12px] text-muted">{sub}</p>}</div>;
+      const maxDaily = Math.max(1, ...a.traffic.daily.map((d: any) => d.pageViews));
+      const list = (title: string, items: any[]) =>
+        <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+          <h3 className="font-bold mb-3">{title}</h3>
+          {items.length === 0 ? <p className="text-sm text-muted">No data yet — this fills in as people visit.</p>
+            : <ul className="space-y-2">{items.map((i: any) =>
+              <li key={i.name} className="flex items-center gap-3 text-sm">
+                <span className="min-w-0 flex-1 truncate">{i.name}</span>
+                <span className="h-2.5 rounded-full bg-brand-500" style={{ width: `${Math.max(6, (i.count / items[0].count) * 90)}px` }} />
+                <strong className="w-8 text-right">{i.count}</strong></li>)}</ul>}
+        </div>;
+      const funnelMax = Math.max(1, a.funnel30.pageViews);
+      return <div className="mt-4 space-y-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {card("Visitors today", a.traffic.today.visitors, `${a.traffic.today.pageViews} page views`)}
+          {card("Visitors (7 days)", a.traffic.last7.visitors, `${a.traffic.last7.pageViews} page views`)}
+          {card("Visitors (30 days)", a.traffic.last30.visitors, `${a.traffic.last30.pageViews} page views`)}
+          {card("Signups (30 days)", a.growth.signups30, `${a.growth.signups7} in last 7 days · ${a.growth.totalUsers} total`)}
+          {card("New stores (30 days)", a.growth.newStores30, `${a.growth.totalStores} total · ${a.growth.activeSellers30} active sellers`)}
+          {card("New products (30 days)", a.growth.newProducts30, `${a.growth.totalProducts} total`)}
+          {card("Orders (30 days)", a.orders.last30,
+            `${a.orders.completed30} completed${a.orders.completionRate30 != null ? ` · ${a.orders.completionRate30}% completion` : ""}`)}
+          {card("Completed order value (30 days)", formatNaira(a.orders.completedOrderValue30),
+            "Order value, not platform revenue")}
+        </div>
+
+        <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+          <h3 className="font-bold">Page views — last 30 days</h3>
+          {a.traffic.last30.pageViews === 0
+            ? <p className="mt-2 text-sm text-muted">No visits tracked yet. Tracking starts from today — check back tomorrow.</p>
+            : <div className="mt-4 flex h-32 items-end gap-1" role="img" aria-label="Daily page views bar chart">
+                {a.traffic.daily.map((d: any) =>
+                  <div key={d.day} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={`${d.day}: ${d.pageViews} views, ${d.visitors} visitors`}>
+                    <span className="text-[10px] font-semibold text-muted">{d.pageViews || ""}</span>
+                    <div className="w-full rounded-t bg-brand-500" style={{ height: `${Math.max(2, (d.pageViews / maxDaily) * 96)}px` }} />
+                    <span className="hidden text-[9px] text-muted sm:block">{d.day.slice(8)}</span>
+                  </div>)}
+              </div>}
+        </div>
+
+        <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+          <h3 className="font-bold mb-3">Conversion funnel — last 30 days</h3>
+          {[["Page views", a.funnel30.pageViews], ["Product views", a.funnel30.productViews],
+            ["Orders placed", a.funnel30.orders], ["Orders completed", a.funnel30.completed]].map(([t, v]: any) =>
+            <div key={t} className="mb-2.5 flex items-center gap-3 text-sm">
+              <span className="w-36 shrink-0">{t}</span>
+              <span className="h-4 rounded bg-brand-500" style={{ width: `${Math.max(2, (v / funnelMax) * 100)}%` }} />
+              <strong>{v}</strong>
+            </div>)}
+          <p className="mt-2 text-[13px] text-muted">
+            Pay on delivery: {a.orders.payOnDelivery30} orders · Pay before delivery: {a.orders.payBefore30} orders (30 days)</p>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          {list("Top products viewed (30 days)", a.topProducts)}
+          {list("Top stores viewed (30 days)", a.topStores)}
+          {list("Top searches (30 days)", a.topSearches)}
+          {list("Top categories (30 days)", a.topCategories)}
+          {list("Top campuses (30 days)", a.topCampuses)}
+          {list("Where visitors come from (30 days)", a.traffic.referrers)}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {card("Open reports", a.trust.openReports)}
+          {card("Disputed orders", a.trust.disputedOrders)}
+          {card("No-show reports", a.trust.noShows)}
+          {card("Reviews", a.trust.verifiedReviews + a.trust.customerReviews,
+            `${a.trust.verifiedReviews} verified order · ${a.trust.customerReviews} customer`)}
+        </div>
+        <p className="text-[13px] text-muted">{a.note}</p>
+      </div>;
+    })()}
+
+    {tab === "Reviews" && <div className="mt-2 space-y-3">
+      {(data.reviews || []).length === 0 && <p className="text-muted">No reviews yet.</p>}
+      {(data.reviews || []).map((r: any) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
+        <div className="flex flex-wrap items-center gap-2"><Stars rating={r.rating} /><ReviewKindBadge kind={r.kind} />
+          <span className="font-bold">{r.storeName}</span>
+          {r.productName && <span className="text-sm text-muted">· {r.productName}</span>}</div>
+        {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
+        <p className="mt-1 text-[12px] text-muted">By {r.buyerName} · {new Date(r.createdAt).toLocaleString("en-NG")}</p>
+        <div className="mt-3">
+          <button className={danger}
+            onClick={() => act(() => del(`/api/admin/reviews/${r.id}`), "Remove this review permanently? This is recorded in the audit log.")}>
+            Remove review</button>
+        </div>
+      </div>)}
     </div>}
 
     {tab === "Audit log" && <div className="mt-2 space-y-2">

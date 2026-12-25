@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, btnGhost, btnPrimary, inputCls, labelCls } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
-import { ProductCard, ReportButton, VerifiedBadge, productGrid } from "@/components/ui";
+import { ProductCard, RatingSummary, ReliabilityLine, ReportButton, ReviewKindBadge, Stars, VerifiedBadge, productGrid } from "@/components/ui";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
 
@@ -16,7 +16,7 @@ export default function ProductDetail({ id }: { id: string }) {
   const [saved, setSaved] = useState(false);
   const [showOrder, setShowOrder] = useState(false);
   const [me, setMe] = useState<any>(null);
-  const [form, setForm] = useState({ quantity: 1, buyerName: "", buyerPhone: "", fulfilment: "collection", address: "", message: "" });
+  const [form, setForm] = useState({ quantity: 1, buyerName: "", buyerPhone: "", fulfilment: "collection", address: "", message: "", paymentMethod: "pay_on_delivery" });
   const [placing, setPlacing] = useState(false);
   const idem = useRef(crypto.randomUUID());
 
@@ -72,6 +72,10 @@ export default function ProductDetail({ id }: { id: string }) {
             {store.logoUrl ? <img src={store.logoUrl} alt="" className="h-full w-full object-cover" /> : store.name.slice(0, 1).toUpperCase()}
           </span>
           <span><span className="flex items-center gap-1.5 font-bold">{store.name}{store.verified && <VerifiedBadge />}</span>
+          {store.reviewCount > 0 && store.rating != null
+            ? <span className="flex items-center gap-1 text-[13px]"><Stars rating={store.rating} /><strong>{Number(store.rating).toFixed(1)}</strong><span className="text-muted">({store.reviewCount} reviews)</span></span>
+            : <span className="text-[13px] text-muted">New seller — no reviews yet</span>}
+          <ReliabilityLine r={store.reliability} />
           <span className="text-[13px] text-muted">Visit storefront →</span></span>
         </Link>}
         {p.description && <p className="mt-4 whitespace-pre-line text-gray-700">{p.description}</p>}
@@ -106,9 +110,40 @@ export default function ProductDetail({ id }: { id: string }) {
             <input className={inputCls} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
           <div><label className={labelCls}>Message to seller (optional)</label>
             <textarea className={inputCls} rows={2} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} /></div>
+          <fieldset>
+            <legend className={labelCls}>How will you pay?</legend>
+            <div className="space-y-2">
+              <label className={`flex cursor-pointer gap-3 rounded-lg border p-3.5 ${form.paymentMethod === "pay_on_delivery" ? "border-brand-600 bg-brand-50" : "border-line bg-white"}`}>
+                <input type="radio" name="paymentMethod" className="mt-1 accent-purple-700"
+                  checked={form.paymentMethod === "pay_on_delivery"}
+                  onChange={() => setForm({ ...form, paymentMethod: "pay_on_delivery" })} />
+                <span><span className="font-bold">Pay on delivery — inspect first</span>
+                  <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">Recommended · safest</span>
+                  <span className="block text-[13px] text-gray-600 mt-0.5">
+                    Agree a public campus meetup, inspect the product, then pay the seller directly.
+                    The seller may add a delivery fee when accepting. You get a handover code to complete the order.</span></span>
+              </label>
+              <label className={`flex cursor-pointer gap-3 rounded-lg border p-3.5 ${form.paymentMethod === "pay_before_delivery" ? "border-brand-600 bg-brand-50" : "border-line bg-white"}`}>
+                <input type="radio" name="paymentMethod" className="mt-1 accent-purple-700"
+                  checked={form.paymentMethod === "pay_before_delivery"}
+                  onChange={() => setForm({ ...form, paymentMethod: "pay_before_delivery" })} />
+                <span><span className="font-bold">Pay seller directly before delivery</span>
+                  <span className="block text-[13px] text-gray-600 mt-0.5">
+                    Transfer to the seller after they accept, then upload your payment screenshot for them to confirm.</span></span>
+              </label>
+            </div>
+          </fieldset>
+          {form.paymentMethod === "pay_before_delivery" && <p className="rounded-lg bg-red-50 px-4 py-3 text-[13px] text-red-800">
+            <strong>Risk warning:</strong> VibeMarket does not hold your money and cannot refund you if a seller
+            disappears after payment{store && !store.verified ? " — this seller is not verified" : ""}
+            {store && store.reviewCount === 0 ? " and has no reviews yet" : ""}.
+            Paying on delivery after inspecting is safer, especially with a new seller.
+          </p>}
           <p className="rounded-lg bg-amber-50 px-4 py-3 text-[13px] text-amber-800">
-            VibeMarket records your order but does <strong>not</strong> process or guarantee payments.
-            After the seller accepts, they will share payment instructions and you pay them directly.
+            VibeMarket records your order but does <strong>not</strong> process or guarantee payments — money never touches the platform.
+            {form.paymentMethod === "pay_on_delivery"
+              ? " Meet in a public place on campus and inspect before you pay."
+              : " After the seller accepts, they will share payment instructions and you pay them directly."}
           </p>
           <button disabled={placing} className={btnPrimary + " w-full py-3"}>{placing ? "Placing order…" : "Place Order"}</button>
         </form>}
@@ -116,12 +151,13 @@ export default function ProductDetail({ id }: { id: string }) {
     </div>
 
     {data.reviews?.length > 0 && <section className="mt-10">
-      <h2 className="mb-4 text-xl font-bold">Reviews from completed orders</h2>
+      <h2 className="mb-2 text-xl font-bold">Reviews for this product</h2>
+      <div className="mb-4"><RatingSummary rating={p.rating} total={p.reviewCount} verifiedCount={p.verifiedReviewCount} customerCount={p.customerReviewCount} /></div>
       <div className="grid gap-3 sm:grid-cols-2">{data.reviews.map((r: any) =>
         <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
-          <div className="text-amber-500">{"★".repeat(r.rating)}<span className="text-gray-300">{"★".repeat(5 - r.rating)}</span></div>
+          <div className="flex flex-wrap items-center gap-2"><Stars rating={r.rating} /><ReviewKindBadge kind={r.kind} /></div>
           {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
-          <p className="mt-1 text-[12px] text-muted">{new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
+          <p className="mt-1 text-[12px] text-muted">{r.buyerName} · {new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
         </div>)}</div>
     </section>}
 

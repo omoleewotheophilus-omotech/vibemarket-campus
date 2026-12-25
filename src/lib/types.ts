@@ -7,13 +7,16 @@ export type Role = "buyer" | "seller";
 export type OrderStatus =
   | "pending_acceptance" | "accepted" | "rejected" | "awaiting_payment"
   | "payment_proof_submitted" | "payment_confirmed" | "ready_for_collection"
-  | "dispatched" | "completed" | "cancelled" | "disputed";
+  | "dispatched" | "meetup_confirmed" | "completed" | "cancelled" | "disputed";
+
+export type PaymentMethod = "pay_on_delivery" | "pay_before_delivery";
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus,string> = {
   pending_acceptance:"Pending acceptance", accepted:"Accepted", rejected:"Rejected",
   awaiting_payment:"Awaiting payment", payment_proof_submitted:"Payment proof submitted",
   payment_confirmed:"Payment confirmed", ready_for_collection:"Ready for collection",
-  dispatched:"Dispatched", completed:"Completed", cancelled:"Cancelled", disputed:"Disputed",
+  dispatched:"Dispatched", meetup_confirmed:"Meetup confirmed — inspect & pay on delivery",
+  completed:"Completed", cancelled:"Cancelled", disputed:"Disputed",
 };
 
 /** Controlled transitions: who may move an order from -> to. */
@@ -27,7 +30,7 @@ export const ORDER_TRANSITIONS: Record<string,{from:OrderStatus[];actor:"seller"
   dispatched:{from:["accepted","awaiting_payment","payment_confirmed"],actor:"seller"},
   completed:{from:["ready_for_collection","dispatched","payment_confirmed"],actor:"buyer"},
   cancelled:{from:["pending_acceptance","accepted","awaiting_payment"],actor:"buyer"},
-  disputed:{from:["accepted","awaiting_payment","payment_confirmed","ready_for_collection","dispatched"],actor:"buyer"},
+  disputed:{from:["accepted","awaiting_payment","payment_confirmed","ready_for_collection","dispatched","meetup_confirmed"],actor:"buyer"},
 };
 
 export type AdminRole = "full_admin" | "sub_admin";
@@ -57,7 +60,19 @@ export interface Order { id:string; reference:string; productId:string; storeId:
   fulfilment:"delivery"|"collection"; address?:string; message?:string;
   status:OrderStatus; rejectionReason?:string; paymentInstructions?:string;
   paymentProof?:{dataUrl:string;uploadedAt:string}; proofRejectionNote?:string;
-  idempotencyKey:string; statusHistory:{status:OrderStatus;at:string;by:string}[];
+  /** Undefined on orders placed before this feature = pay_before_delivery. */
+  paymentMethod?:PaymentMethod;
+  /** Seller-set on accept for pay-on-delivery; total = items + deliveryFee. */
+  deliveryFee?:number;
+  meetup?:{ place:string; time:string; proposedBy:string;
+    buyerConfirmed:boolean; sellerConfirmed:boolean; confirmedAt?:string };
+  /** Handover code itself is derived server-side, never stored. */
+  handoverCodeVersion?:number; handoverAttempts?:number; handoverLocked?:boolean;
+  sellerHandoverConfirmed?:boolean; buyerReceiptConfirmed?:boolean;
+  cancellationReason?:string; cancelledBy?:string; cancelledAfterConfirm?:boolean;
+  disputeReason?:string;
+  noShow?:{ reportedBy:string; against:string; reason?:string; at:string };
+  idempotencyKey:string; statusHistory:{status:OrderStatus;at:string;by:string;note?:string}[];
   createdAt:string; updatedAt:string; }
 export interface Notification { id:string; userId:string; title:string; message:string;
   link?:string; isRead:boolean; createdAt:string }
@@ -67,8 +82,16 @@ export interface Report { id:string; reporterId:string; targetType:"product"|"st
 export interface VerificationSubmission { id:string; userId:string; storeId?:string;
   documentType:string; note?:string; documentDataUrl?:string;
   status:"pending"|"approved"|"rejected"; createdAt:string }
-export interface Review { id:string; orderId:string; productId:string; storeId:string;
-  buyerId:string; rating:number; text:string; createdAt:string }
+export interface Review { id:string; orderId?:string; productId?:string; storeId:string;
+  buyerId:string; buyerName?:string; rating:number; text:string; createdAt:string;
+  /** Undefined on legacy reviews = verified_order. Customer reviews come via
+   *  the seller's shareable link and carry less weight in the overall rating. */
+  kind?:"verified_order"|"customer"; updatedAt?:string; editCount?:number }
+/** Privacy-respecting analytics event: aggregates only, no raw IP, no private
+ *  pages. visitorHash rotates daily. Pruned after 90 days. */
+export interface AnalyticsEvent { id:string; day:string; pathType:string;
+  productId?:string; storeId?:string; category?:string; campusId?:string;
+  search?:string; referrerType:string; visitorHash:string; createdAt:string }
 export interface Conversation { id:string; buyerId:string; sellerId:string; storeId:string;
   productId?:string; orderId?:string; createdAt:string; lastMessageAt:string }
 export interface Message { id:string; conversationId:string; senderId:string; text:string;
@@ -86,7 +109,7 @@ export interface DB {
   notifications:Notification[]; savedProducts:SavedProduct[]; reports:Report[];
   verificationSubmissions:VerificationSubmission[]; reviews:Review[]; productViews:ProductView[];
   conversations:Conversation[]; messages:Message[]; auditLog:AuditEntry[];
-  pushSubscriptions:PushSubscriptionRecord[];
+  pushSubscriptions:PushSubscriptionRecord[]; analyticsEvents:AnalyticsEvent[];
   settings:{ adminClaimUsed?:boolean };
 }
 
@@ -108,7 +131,7 @@ export const LAGOS_CAMPUSES: Campus[] = [
 export const seedDB = (): DB => ({
   stores:[], products:[], orders:[], notifications:[], savedProducts:[],
   reports:[], verificationSubmissions:[], reviews:[], productViews:[], conversations:[], messages:[],
-  auditLog:[], pushSubscriptions:[], settings:{},
+  auditLog:[], pushSubscriptions:[], analyticsEvents:[], settings:{},
   // Aira (Sub Admin) seed account: password stored only as scrypt hash; nobody logs in with it directly.
   users:[{ id:"aira-sub-admin", name:"Aira (Sub Admin)", email:"aira@vibemarket.local",
     passwordHash:"scrypt:19093dcf4e24ed53458d45b43d8f02be:2f997dde2e101ba54db01a321f892b644cebe0c2539fdffd86dbd541630fb6c2d34d80a08fb25ad1200241a9d574a7d49071cc625ea3e385034ebf2014bed350", role:"buyer", adminRole:"sub_admin", campusId:"lasustech", emailVerified:true,

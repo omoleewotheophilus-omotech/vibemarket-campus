@@ -12,6 +12,38 @@ export function VerifiedBadge() {
   </span>;
 }
 
+export function Stars({ rating }: { rating: number }) {
+  return <span className="text-amber-500" aria-label={`${rating} out of 5 stars`}>
+    {"★".repeat(Math.round(rating))}<span className="text-gray-300">{"★".repeat(5 - Math.round(rating))}</span></span>;
+}
+export function ReviewKindBadge({ kind }: { kind?: string }) {
+  return kind === "customer"
+    ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">Customer review</span>
+    : <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">✓ Verified order</span>;
+}
+export function RatingSummary({ rating, total, verifiedCount, customerCount, small = false }:
+  { rating: number | null; total: number; verifiedCount?: number; customerCount?: number; small?: boolean }) {
+  if (!total || rating == null) return <p className="text-sm text-muted">No reviews yet.</p>;
+  return <div className={small ? "text-sm" : ""}>
+    <p className="flex flex-wrap items-center gap-1.5">
+      <Stars rating={rating} /><strong>{Number(rating).toFixed(1)}</strong>
+      <span className="text-muted">({total} review{total === 1 ? "" : "s"}
+        {verifiedCount !== undefined && customerCount !== undefined &&
+          <> · {verifiedCount} verified order · {customerCount} customer</>})</span>
+    </p>
+    {!small && <p className="mt-0.5 text-[12px] text-muted">
+      Overall rating weights verified-order reviews twice as much as customer reviews left via a seller's review link.</p>}
+  </div>;
+}
+export function ReliabilityLine({ r, label = "Completed orders" }: { r?: any; label?: string }) {
+  if (!r) return null;
+  return <p className="text-[13px] text-muted">
+    {label}: <strong className="text-ink">{r.completedOrders}</strong>
+    {r.warning && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+      ⚠ Repeated no-shows reported</span>}
+  </p>;
+}
+
 export function Avatar({ name, src, size = "h-6 w-6 text-[11px]" }: { name: string; src?: string; size?: string }) {
   return <span className={`flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-100 font-bold text-brand-700`}>
     {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : (name || "S").slice(0, 1).toUpperCase()}
@@ -68,11 +100,12 @@ export function ProductCard({ p }: { p: ProductT }) {
         {p.storeVerified && <VerifiedBadge />}
       </div>
       <h3 className="mt-2 line-clamp-2 min-h-[42px] text-[15px] leading-snug text-ink transition group-hover:text-brand-700">{p.name}</h3>
-      {p.reviewCount > 0 && p.rating != null
+      {(p.storeReviewCount > 0 && p.storeRating != null) || (p.reviewCount > 0 && p.rating != null)
         ? <p className="mt-1 flex items-center gap-1 text-sm">
             <svg className="h-4 w-4 text-amber-500" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9Z" /></svg>
-            <span className="font-bold text-ink">{Number(p.rating).toFixed(1)}</span>
-            <span className="text-muted">({p.reviewCount})</span>
+            <span className="font-bold text-ink">{Number(p.storeRating ?? p.rating).toFixed(1)}</span>
+            <span className="text-muted">({p.storeReviewCount || p.reviewCount})</span>
+            {p.storeReliability?.warning && <span className="text-amber-600" title="Repeated no-shows reported">⚠</span>}
           </p>
         : <p className="mt-1 truncate text-[13px] text-muted">{p.category}</p>}
       <div className="mt-auto flex items-center justify-between border-t border-line pt-2.5 [margin-top:auto]">
@@ -94,8 +127,13 @@ export function StoreCard({ s }: { s: StoreT }) {
         <span className="truncate">{s.name}</span>{s.verified && <VerifiedBadge />}
       </h3>
       <p className="mt-1 line-clamp-2 min-h-[40px] text-sm text-muted">{s.description || s.category}</p>
+      {s.reviewCount > 0 && s.rating != null && <p className="mt-1.5 flex items-center gap-1 text-sm">
+        <Stars rating={s.rating} /><strong>{Number(s.rating).toFixed(1)}</strong>
+        <span className="text-muted">({s.reviewCount})</span>
+        {s.reliability?.warning && <span className="text-amber-600" title="Repeated no-shows reported">⚠</span>}</p>}
       <p className="mt-auto border-t border-line pt-3 text-[13px] text-muted [margin-top:auto]">
         {s.category} · {s.productCount ?? 0} product{(s.productCount ?? 0) === 1 ? "" : "s"} available
+        {s.reliability?.completedOrders > 0 && <> · {s.reliability.completedOrders} completed order{s.reliability.completedOrders === 1 ? "" : "s"}</>}
       </p>
     </div>
   </Link>;
@@ -125,6 +163,7 @@ export function StatusPill({ status }: { status: string }) {
     cancelled: "bg-gray-100 text-gray-700 ring-gray-200",
     disputed: "bg-red-50 text-red-800 ring-red-200",
     payment_proof_submitted: "bg-amber-50 text-amber-800 ring-amber-200",
+    meetup_confirmed: "bg-purple-50 text-purple-800 ring-purple-200",
   };
   return <span className={`inline-flex rounded-full px-2.5 py-1 text-[12px] font-semibold capitalize ring-1 ring-inset ${colors[status] || "bg-gray-100 text-gray-700 ring-gray-200"}`}>{status.replaceAll("_", " ")}</span>;
 }

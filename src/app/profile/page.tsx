@@ -33,12 +33,15 @@ export default function Profile() {
         {form.avatarUrl ? <img src={form.avatarUrl} alt="" className="h-full w-full object-cover" /> : user.name.slice(0, 1).toUpperCase()}
       </span>
       <div><h1 className="text-2xl font-bold">{user.name}</h1>
-        <p className="text-muted text-sm">{user.email} · {user.role === "seller" ? "Seller account" : "Buyer account"}</p></div>
+        <p className="text-muted text-sm">{user.email} · {user.role === "seller" ? "Seller account" : "Buyer account"}
+          {user.adminRole && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">
+            {user.adminRole === "full_admin" ? "Full admin" : "Sub admin"}</span>}</p></div>
     </div>
 
     <nav className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-center text-sm font-semibold">
       {[["My Orders", "/orders"], ["Saved items", "/saved"], ["Messages", "/messages"], ["Notifications", "/notifications"],
-        ...(user.role === "seller" ? [["Seller dashboard", "/sell"]] : [])].map(([t, href]) =>
+        ...(user.role === "seller" ? [["Seller dashboard", "/sell"]] : []),
+        ...(user.adminRole ? [["Admin panel", "/admin"]] : [])].map(([t, href]) =>
         <Link key={href} href={href} className="rounded-lg border border-line bg-white px-3 py-4 shadow-card hover:text-brand-700">{t}</Link>)}
     </nav>
 
