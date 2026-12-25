@@ -29,11 +29,11 @@ export default function Profile() {
 
   return <div className="mx-auto max-w-4xl px-4 py-7 space-y-6">
     <div className="flex items-center gap-4">
-      <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-brand-100 text-2xl font-bold text-brand-700">
+      <span className="flex h-14 w-14 shrink-0 items-center sm:h-16 sm:w-16 justify-center overflow-hidden rounded-full bg-brand-100 text-2xl font-bold text-brand-700">
         {form.avatarUrl ? <img src={form.avatarUrl} alt="" className="h-full w-full object-cover" /> : user.name.slice(0, 1).toUpperCase()}
       </span>
-      <div><h1 className="text-2xl font-bold">{user.name}</h1>
-        <p className="text-muted text-sm">{user.email} · {user.role === "seller" ? "Seller account" : "Buyer account"}
+      <div className="min-w-0"><h1 className="vm-wrap text-[22px] font-bold sm:text-2xl">{user.name}</h1>
+        <p className="vm-wrap text-muted text-sm">{user.email} · {user.role === "seller" ? "Seller account" : "Buyer account"}
           {user.adminRole && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">
             {user.adminRole === "full_admin" ? "Full admin" : "Sub admin"}</span>}</p></div>
     </div>
@@ -53,20 +53,20 @@ export default function Profile() {
         Become a seller</button>
     </div>}
 
-    <form className="rounded-lg border border-line bg-white p-6 shadow-card space-y-4"
+    <form className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6 space-y-4"
       onSubmit={async (e) => { e.preventDefault(); setMsg(""); setError("");
         try { await api("/api/me", { method: "PATCH", body: JSON.stringify(form) }); setMsg("Profile saved."); }
         catch (err: any) { setError(err.message); } }}>
       <h2 className="text-lg font-bold">My Profile</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         <div><label className={labelCls}>Full name</label><input className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-        <div><label className={labelCls}>Phone</label><input className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
+        <div><label className={labelCls}>Phone</label><input type="tel" inputMode="tel" autoComplete="tel" className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
         <div><label className={labelCls}>Your campus</label>
           <select className={inputCls} value={form.campusId} onChange={(e) => setForm({ ...form, campusId: e.target.value })}>
             {campuses.map((c) => <option key={c.id} value={c.id}>{c.shortName} — {c.city}</option>)}
           </select></div>
         <div><label className={labelCls}>Profile picture</label>
-          <input type="file" accept="image/*" className="text-sm" onChange={async (e) => {
+          <input type="file" accept="image/*" className="block w-full max-w-full py-2 text-sm file:mr-3 file:min-h-[44px] file:rounded-md file:border file:border-[#c5c6c9] file:bg-white file:px-4 file:font-semibold" onChange={async (e) => {
             const f = e.target.files?.[0]; if (f) setForm({ ...form, avatarUrl: await compressImage(f, 400, 0.85) }); }} /></div>
       </div>
       {msg && <p className="text-sm font-medium text-green-700">{msg}</p>}
@@ -74,7 +74,7 @@ export default function Profile() {
       <button className={btnPrimary}>Save profile</button>
     </form>
 
-    <form className="rounded-lg border border-line bg-white p-6 shadow-card space-y-4"
+    <form className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6 space-y-4"
       onSubmit={async (e) => { e.preventDefault();
         try { await api("/api/me/password", { method: "POST", body: JSON.stringify(pw) }); alert("Password updated."); setPw({ current: "", next: "" }); }
         catch (err: any) { alert(err.message); } }}>
@@ -85,14 +85,14 @@ export default function Profile() {
       </div>
       <div className="flex flex-wrap gap-3">
         <button className={btnGhost}>Change password</button>
-        <button type="button" className="rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+        <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-red-200 px-5 py-2.5 font-semibold text-red-700 hover:bg-red-50"
           onClick={async () => { await api("/api/auth/logout", { method: "POST", body: "{}" }); router.push("/"); router.refresh(); }}>Log out</button>
       </div>
     </form>
 
     <PushSettingsCard seller={user.role === "seller"} />
 
-    <section className="rounded-lg border border-line bg-white p-6">
+    <section className="rounded-lg border border-line bg-white p-4 sm:p-6">
       <h2 className="text-lg font-bold text-ink">VibeMarket app</h2>
       <p className="mt-1 text-sm text-muted">Install VibeMarket on your phone for quick access from your home screen. Optional — the website works fully without it.</p>
       <div className="mt-4">

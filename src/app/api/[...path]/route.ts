@@ -5,7 +5,7 @@ import { createSession, currentUser, destroySession, hashPassword, isEmailVerifi
 import { emailVerificationEnabled, passwordResetEmail, sendMail, verificationEmail } from "@/lib/mail";
 import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
 import { CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
-import { reliability, reviewSummary } from "@/lib/trust";
+import { publicSellerResponse, reliability, reviewSummary, sellerResponse } from "@/lib/trust";
 
 export const dynamic = "force-dynamic";
 const now = () => new Date().toISOString();
@@ -66,6 +66,7 @@ function enrichStore(db: DB, s: Store) {
   return { ...publicStore(s), rating: summary.rating, reviewCount: summary.total,
     verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
     reliability: reliability(db, s.ownerId),
+    response: publicSellerResponse(db, s),
     productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length };
 }
 function enrichProduct(db: DB, p: Product) {
@@ -79,6 +80,7 @@ function enrichProduct(db: DB, p: Product) {
     verifiedReviewCount: summary.verifiedCount, customerReviewCount: summary.customerCount,
     storeRating: storeSummary?.rating ?? null, storeReviewCount: storeSummary?.total ?? 0,
     storeReliability: store ? reliability(db, store.ownerId) : null,
+    storeResponse: store ? publicSellerResponse(db, store) : null,
     saves: db.savedProducts.filter((x) => x.productId === p.id).length };
 }
 const publicReview = (db: DB, r: DB["reviews"][number]) => ({
@@ -108,6 +110,14 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
   const method = req.method;
   const body = method === "GET" ? {} : await req.json().catch(() => ({}));
   const user = await currentUser();
+  if (user && (!user.lastActiveAt || Date.now() - Date.parse(user.lastActiveAt) > 15 * 60_000)) {
+    const uid = user.id;
+    after(async () => { await mutate((db) => {
+      const x = db.users.find((y) => y.id === uid);
+      if (x && (!x.lastActiveAt || Date.now() - Date.parse(x.lastActiveAt) > 15 * 60_000))
+        x.lastActiveAt = now();
+    }).catch(() => {}); });
+  }
   const url = new URL(req.url);
   const q = url.searchParams;
 
@@ -276,7 +286,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         if (db.users.some((u) => u.email === email)) return null;
         const u = { id: newId(), name, email, passwordHash: hashPassword(password), role,
           phone: str(body.phone, 40), campusId: db.campuses.some((c) => c.id === body.campusId) ? body.campusId : "lasustech",
-          createdAt: now(), emailVerified: false } as DB["users"][number];
+          createdAt: now(), emailVerified: false, lastActiveAt: now() } as DB["users"][number];
         const code = issueVerifyCode(u);
         db.users.push(u); return { user: u, code };
       });
@@ -291,6 +301,7 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
       const u = db.users.find((x) => x.email === str(body.email, 200).toLowerCase());
       if (!u || !verifyPassword(String(body.password || ""), u.passwordHash)) return err("Invalid email or password.", 401);
       if (u.isSuspended) return err("This account has been suspended. Contact VibeMarket support.", 403);
+      await mutate((db) => { const x = db.users.find((y) => y.id === u.id); if (x) x.lastActiveAt = now(); });
       await createSession(u.id);
       return ok({ user: publicUser(u) });
     }
@@ -562,7 +573,8 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         completedOrders: orders.filter((o) => o.status === "completed").length,
         productViews: products.reduce((a, p) => a + p.views, 0) },
         reviewLink: store ? `https://vibemarket.com.ng/review/${store.slug}` : null,
-        reviewSummary: summary, reliability: reliability(db, user.id) });
+        reviewSummary: summary, reliability: reliability(db, user.id),
+        response: sellerResponse(db, user.id) });
     }
 
     // ---------- orders ----------

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
 import { EmptyState, StatusPill } from "@/components/ui";
+import { formatRelative } from "@/lib/time";
 
 function OrdersInner() {
   const params = useSearchParams();
@@ -21,7 +22,7 @@ function OrdersInner() {
     {isSeller && <div className="mt-4 inline-flex rounded-full border border-gray-200 bg-white p-1 text-sm font-semibold">
       {(["buyer", "seller"] as const).map((t) =>
         <button key={t} onClick={() => setTab(t)}
-          className={`rounded-full px-4 py-1.5 ${tab === t ? "bg-brand-600 text-white" : "text-gray-600"}`}>
+          className={`inline-flex min-h-[44px] items-center rounded-full px-4 py-2 ${tab === t ? "bg-brand-600 text-white" : "text-gray-600"}`}>
           {t === "buyer" ? "My purchases" : "My store orders"}</button>)}
     </div>}
     <div className="mt-5 space-y-3">
@@ -30,18 +31,18 @@ function OrdersInner() {
           title={tab === "seller" ? "No orders received yet" : "No orders yet"}
           text={tab === "seller" ? "When buyers order from your store, their orders will appear here for you to accept."
             : "Orders you place on VibeMarket will appear here with live tracking."}
-          action={<Link href="/explore" className="inline-flex rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Explore products</Link>} />
+          action={<Link href="/explore" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Explore products</Link>} />
       : orders.map((o) => <Link key={o.id} href={`/orders/${o.id}`}
           className="flex gap-3.5 rounded-lg border border-line bg-white p-4 shadow-card hover:border-brand-200">
-          <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-50 text-xl">
+          <span className="flex h-14 w-14 shrink-0 sm:h-16 sm:w-16 items-center justify-center overflow-hidden rounded-lg bg-brand-50 text-xl">
             {o.productImage ? <img src={o.productImage} alt="" className="h-full w-full object-cover" /> : <span className="text-gray-300">—</span>}</span>
           <span className="min-w-0 flex-1">
             <span className="flex items-start justify-between gap-2">
-              <span className="font-bold truncate">{o.productName}</span><StatusPill status={o.status} /></span>
+              <span className="min-w-0 truncate font-bold">{o.productName}</span><span className="shrink-0"><StatusPill status={o.status} /></span></span>
             <span className="block text-[13px] text-muted mt-0.5">
               {o.reference} · {o.quantity} × {formatNaira(o.unitPrice)} = <strong className="text-brand-700">{formatNaira(o.total)}</strong>
               {tab === "buyer" ? ` · ${o.storeName}` : ` · ${o.buyerName}`}</span>
-            <span className="block text-[12px] text-muted">{new Date(o.createdAt).toLocaleString("en-NG")}</span>
+            <span className="block text-[12px] text-muted">Ordered {formatRelative(o.createdAt)}</span>
           </span>
         </Link>)}
     </div>

@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     title: "VibeMarket — Your Campus. Your Marketplace.",
     description: SITE_DESCRIPTION, images: [OG_IMAGE] },
 };
-export const viewport: Viewport = { themeColor: "#6d28d9", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#6d28d9", width: "device-width", initialScale: 1, viewportFit: "cover" };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return <html lang="en"><head>
     <link rel="preconnect" href="https://fonts.googleapis.com" />

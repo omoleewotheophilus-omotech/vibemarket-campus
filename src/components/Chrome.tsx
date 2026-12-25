@@ -80,9 +80,9 @@ export function InstallPrompt() {
   };
 
   return <div role="dialog" aria-label="Install VibeMarket"
-    className="vm-slide-up fixed inset-x-3 bottom-[72px] z-50 rounded-xl border border-line bg-white p-4 shadow-pop sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-[380px] sm:p-5">
+    className="vm-slide-up fixed inset-x-3 bottom-[calc(68px+env(safe-area-inset-bottom))] z-50 rounded-xl border border-line bg-white p-4 shadow-pop sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-[380px] sm:p-5">
     <button type="button" onClick={dismiss} aria-label="Dismiss install prompt"
-      className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full text-muted transition hover:bg-gray-100 hover:text-ink">
+      className="absolute right-1.5 top-1.5 flex h-11 w-11 items-center justify-center rounded-full text-muted transition hover:bg-gray-100 hover:text-ink">
       <svg className="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
     </button>
     <div className="flex items-start gap-3.5 pr-6">
@@ -134,7 +134,7 @@ const SHORT_CATEGORY: Record<string, string> = {
 };
 
 export function Logo() {
-  return <Link href="/" className="shrink-0 text-[24px] font-bold leading-none tracking-tight text-ink" aria-label="VibeMarket home">
+  return <Link href="/" className="inline-flex min-h-[44px] shrink-0 items-center text-[20px] font-bold leading-none tracking-tight text-ink min-[400px]:text-[24px]" aria-label="VibeMarket home">
     Vibe<span className="text-brand-600">Market</span><span className="text-brand-600">.</span>
   </Link>;
 }
@@ -146,7 +146,7 @@ function SearchBox({ autoFocus = false }: { autoFocus?: boolean }) {
     onSubmit={(e) => { e.preventDefault(); router.push(`/explore?search=${encodeURIComponent(q)}`); }}>
     <input value={q} autoFocus={autoFocus} onChange={(e) => setQ(e.target.value)}
       placeholder="What are you looking for on campus?" aria-label="Search VibeMarket"
-      className="h-11 min-w-0 flex-1 px-4 text-[15px] text-ink placeholder:text-muted outline-none" />
+      className="h-11 min-w-0 flex-1 px-4 text-base sm:text-[15px] text-ink placeholder:text-muted outline-none" />
     <button type="submit" aria-label="Search" className="flex w-12 shrink-0 items-center justify-center bg-brand-600 text-white transition hover:bg-brand-700">
       <IconSearch />
     </button>
@@ -196,7 +196,7 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
   return <>
     <header className="sticky top-0 z-40 bg-white">
       <div className="border-b border-line">
-        <div className="mx-auto flex h-16 max-w-site items-center gap-4 px-4 sm:h-[72px] lg:px-8">
+        <div className="mx-auto flex h-16 max-w-site items-center gap-1.5 px-3 min-[400px]:gap-2 sm:h-[72px] sm:gap-4 sm:px-4 lg:px-8">
           <Logo />
           <div className="mx-2 hidden max-w-[560px] flex-1 md:block lg:mx-8"><SearchBox /></div>
           <nav className="ml-auto flex items-center gap-1 text-[15px] font-semibold text-[#62646a] sm:gap-2" aria-label="Main">
@@ -206,7 +206,7 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
               ? <Link href="/sell" className="hidden px-2 py-2 transition hover:text-brand-700 sm:block">Seller dashboard</Link>
               : <Link href={user ? "/profile#sell" : "/register?role=seller"} className="hidden px-2 py-2 transition hover:text-brand-700 sm:block">Become a Seller</Link>}
             {user?.adminRole && <Link href="/admin"
-              className="ml-1 rounded-md bg-brand-600 px-3.5 py-2 font-bold text-white transition hover:bg-brand-700">
+              className="ml-0.5 inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-3 py-2 text-sm font-bold text-white transition hover:bg-brand-700 sm:ml-1 sm:px-3.5 sm:text-[15px]">
               Admin</Link>}
             {user && <>
               <Link href="/messages" aria-label="Messages" className="relative flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gray-100 hover:text-brand-700">
@@ -215,23 +215,23 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
               <Link href="/notifications" aria-label="Notifications" className="relative flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gray-100 hover:text-brand-700">
                 <IconBell />{badge(me.unread || 0)}
               </Link>
-              <Link href="/profile" aria-label="Your profile" className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-600 text-sm font-bold text-white">
-                {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" /> : user.name.slice(0, 1).toUpperCase()}
+              <Link href="/profile" aria-label="Your profile" className="ml-1 hidden h-11 w-11 shrink-0 items-center justify-center sm:flex"><span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-brand-600 text-sm font-bold text-white">
+                {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" /> : user.name.slice(0, 1).toUpperCase()}</span>
               </Link>
             </>}
             {!user && <>
-              <Link href="/login" className="px-2 py-2 transition hover:text-brand-700">Sign in</Link>
-              <Link href="/register" className="ml-1 rounded-md border border-brand-600 px-4 py-2 font-semibold text-brand-700 transition hover:bg-brand-600 hover:text-white">Join</Link>
+              <Link href="/login" className="inline-flex min-h-[44px] items-center px-2 py-2 transition hover:text-brand-700">Sign in</Link>
+              <Link href="/register" className="ml-1 inline-flex min-h-[44px] items-center rounded-md border border-brand-600 px-4 py-2 font-semibold text-brand-700 transition hover:bg-brand-600 hover:text-white">Join</Link>
             </>}
           </nav>
         </div>
         <div className="px-4 pb-3 md:hidden"><SearchBox /></div>
       </div>
-      <div className="hidden border-b border-line sm:block">
-        <nav className="no-scrollbar mx-auto flex max-w-site items-center gap-7 overflow-x-auto px-4 lg:px-8" aria-label="Categories">
+      <div className="border-b border-line">
+        <nav className="no-scrollbar mx-auto flex max-w-site items-center gap-5 overflow-x-auto px-4 sm:gap-7 lg:px-8" aria-label="Categories">
           {CATEGORIES.map((c) => (
             <Link key={c} href={`/explore?category=${encodeURIComponent(c)}`}
-              className="whitespace-nowrap border-b-2 border-transparent py-2.5 text-sm text-[#62646a] transition hover:border-brand-600 hover:text-ink">
+              className="inline-flex min-h-[44px] items-center whitespace-nowrap border-b-2 border-transparent py-2.5 text-sm text-[#62646a] transition hover:border-brand-600 hover:text-ink">
               {SHORT_CATEGORY[c] || c}
             </Link>
           ))}
@@ -252,40 +252,40 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
       !pathname.startsWith("/sell") &&
       <PushBanner isSeller={user.role === "seller"} />}
 
-    <main className="min-h-[70vh] pb-20 sm:pb-0">{children}</main>
+    <main className="min-h-[70vh] pb-[calc(72px+env(safe-area-inset-bottom))] sm:pb-0">{children}</main>
 
-    <footer className="border-t border-line bg-white pb-14 sm:pb-0">
-      <div className="mx-auto grid max-w-site grid-cols-2 gap-8 px-4 py-12 md:grid-cols-4 lg:px-8">
+    <footer className="border-t border-line bg-white pb-[calc(64px+env(safe-area-inset-bottom))] sm:pb-0">
+      <div className="mx-auto grid max-w-site grid-cols-2 gap-x-6 gap-y-8 px-4 py-10 sm:py-12 md:grid-cols-4 lg:px-8">
         <div className="col-span-2 md:col-span-1">
           <Logo />
           <p className="mt-3 max-w-xs text-sm text-muted">Your Campus. Your Marketplace. Buy and sell products and services with students across Lagos campuses.</p>
         </div>
         <nav aria-label="Marketplace">
           <h3 className="text-sm font-bold text-ink">Marketplace</h3>
-          <ul className="mt-3 space-y-2.5 text-sm text-muted">
-            <li><Link href="/explore" className="hover:text-brand-700 hover:underline">Explore products</Link></li>
-            <li><Link href="/stores" className="hover:text-brand-700 hover:underline">Discover stores</Link></li>
-            <li><Link href="/explore?sort=popular" className="hover:text-brand-700 hover:underline">Popular on campus</Link></li>
-            <li><Link href="/saved" className="hover:text-brand-700 hover:underline">Saved items</Link></li>
+          <ul className="mt-2 text-sm text-muted">
+            <li><Link href="/explore" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Explore products</Link></li>
+            <li><Link href="/stores" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Discover stores</Link></li>
+            <li><Link href="/explore?sort=popular" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Popular on campus</Link></li>
+            <li><Link href="/saved" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Saved items</Link></li>
           </ul>
         </nav>
         <nav aria-label="Selling">
           <h3 className="text-sm font-bold text-ink">Selling</h3>
-          <ul className="mt-3 space-y-2.5 text-sm text-muted">
-            <li><Link href="/register?role=seller" className="hover:text-brand-700 hover:underline">Become a Seller</Link></li>
-            <li><Link href="/sell" className="hover:text-brand-700 hover:underline">Seller dashboard</Link></li>
-            <li><Link href="/sell/products/new" className="hover:text-brand-700 hover:underline">List a product</Link></li>
-            <li><Link href="/sell/verification" className="hover:text-brand-700 hover:underline">Seller verification</Link></li>
+          <ul className="mt-2 text-sm text-muted">
+            <li><Link href="/register?role=seller" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Become a Seller</Link></li>
+            <li><Link href="/sell" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Seller dashboard</Link></li>
+            <li><Link href="/sell/products/new" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">List a product</Link></li>
+            <li><Link href="/sell/verification" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Seller verification</Link></li>
           </ul>
         </nav>
         <nav aria-label="Account">
           <h3 className="text-sm font-bold text-ink">Account</h3>
-          <ul className="mt-3 space-y-2.5 text-sm text-muted">
-            <li><Link href="/login" className="hover:text-brand-700 hover:underline">Sign in</Link></li>
-            <li><Link href="/register" className="hover:text-brand-700 hover:underline">Join VibeMarket</Link></li>
-            <li><Link href="/orders" className="hover:text-brand-700 hover:underline">Your orders</Link></li>
-            <li><Link href="/messages" className="hover:text-brand-700 hover:underline">Messages</Link></li>
-            <li><InstallAppButton className="hover:text-brand-700 hover:underline" /></li>
+          <ul className="mt-2 text-sm text-muted">
+            <li><Link href="/login" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Sign in</Link></li>
+            <li><Link href="/register" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Join VibeMarket</Link></li>
+            <li><Link href="/orders" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Your orders</Link></li>
+            <li><Link href="/messages" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Messages</Link></li>
+            <li><InstallAppButton className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline" /></li>
           </ul>
         </nav>
       </div>

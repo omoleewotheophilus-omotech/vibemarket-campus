@@ -6,14 +6,15 @@ import { api, btnGhost, btnPrimary, compressImage, inputCls, labelCls } from "@/
 import { CATEGORIES, formatNaira } from "@/lib/types";
 import { EmptyState, RatingSummary, ReliabilityLine, StatusPill } from "@/components/ui";
 import { PushSettingsCard } from "@/components/PushNotifications";
+import { formatRelative, listedLabel } from "@/lib/time";
 
 export function SellerNav() {
   const links = [["Overview", "/sell"], ["My Store", "/sell/store"], ["My Products", "/sell/products"],
     ["Add Product", "/sell/products/new"], ["Orders", "/orders?as=seller"], ["Messages", "/messages"],
     ["Verification", "/sell/verification"]];
-  return <nav className="mb-6 flex gap-2 overflow-x-auto pb-1 -mx-4 px-4">
+  return <nav className="no-scrollbar -mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1" aria-label="Seller sections">
     {links.map(([t, href]) => <Link key={href} href={href}
-      className="shrink-0 rounded-md border border-brand-200 bg-white px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">{t}</Link>)}
+      className="inline-flex min-h-[44px] shrink-0 items-center rounded-md border border-brand-200 bg-white px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">{t}</Link>)}
   </nav>;
 }
 
@@ -48,10 +49,24 @@ export function SellerDashboard() {
     {!data.store && <EmptyState title="Create your storefront first" text="Give your store a name, logo and description — then publish products immediately, no approval wait."
       action={<Link href="/sell/store" className={btnPrimary}>Create my store</Link>} />}
     <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {cards.map(([t, v]) => <div key={t as string} className="rounded-lg border border-line bg-white p-5 shadow-card">
+      {cards.map(([t, v]) => <div key={t as string} className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
         <p className="text-3xl font-bold text-brand-700">{v}</p><p className="text-sm text-muted mt-1">{t}</p></div>)}
     </div>
-    {data.store && <div className="mt-6 rounded-lg border border-line bg-white p-5 shadow-card">
+    {data.store && <div className="mt-6 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
+      <h2 className="text-lg font-bold">Your response time</h2>
+      {data.response?.label
+        ? <p className="mt-1 text-sm text-gray-600">Buyers see: <strong className="text-ink">{data.response.label}</strong>
+            {data.response.lastActiveLabel && <> · {data.response.lastActiveLabel}</>}.
+            Based on your last {data.response.sampleSize} first replies and order acceptances in the past 30 days
+            {data.response.medianMinutes != null && <> (typical response: about {data.response.medianMinutes < 60
+              ? `${Math.max(1, data.response.medianMinutes)} minutes`
+              : `${Math.round(data.response.medianMinutes / 6) / 10} hours`})</>}.</p>
+        : <p className="mt-1 text-sm text-gray-600">Buyers currently see <strong className="text-ink">New seller</strong> on your store.
+            Once you have replied to at least 3 buyers or accepted 3 orders, your typical response time will show here and on your storefront.</p>}
+      <p className="mt-2 rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-900">
+        Tip: turn on notifications below and reply to new messages and orders quickly — fast responses win more sales on campus.</p>
+    </div>}
+    {data.store && <div className="mt-6 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
       <h2 className="text-lg font-bold">Request reviews from past customers</h2>
       <p className="mt-1 text-sm text-gray-600">
         Share this link with people who bought from you before (for example on WhatsApp).
@@ -76,8 +91,8 @@ export function SellerDashboard() {
     {orders.length === 0 ? <p className="text-muted text-sm">No orders yet. Share your storefront link to get discovered.</p>
       : <div className="space-y-2.5">{orders.map((o) => <Link key={o.id} href={`/orders/${o.id}`}
           className="flex items-center justify-between gap-3 rounded-lg border border-line bg-white p-4 shadow-card">
-          <span><span className="font-bold">{o.productName}</span>
-            <span className="block text-[13px] text-muted">{o.reference} · {o.buyerName} · {formatNaira(o.total)}</span></span>
+          <span className="min-w-0"><span className="vm-wrap font-bold">{o.productName}</span>
+            <span className="block text-[13px] text-muted">{o.reference} · {o.buyerName} · {formatNaira(o.total)} · {formatRelative(o.createdAt)}</span></span>
           <StatusPill status={o.status} /></Link>)}</div>}
   </div>;
 }
@@ -105,14 +120,14 @@ export function StoreForm() {
   const imgField = (key: "logoUrl" | "coverUrl", label: string, dim: number) =>
     <div><label className={labelCls}>{label}</label>
       {form[key] && <img src={form[key]} alt="" className="mb-2 h-20 w-full rounded-lg object-cover" />}
-      <input type="file" accept="image/*" className="text-sm" onChange={async (e) => {
+      <input type="file" accept="image/*" className="block w-full max-w-full py-2 text-sm file:mr-3 file:min-h-[44px] file:rounded-md file:border file:border-[#c5c6c9] file:bg-white file:px-4 file:font-semibold" onChange={async (e) => {
         const f = e.target.files?.[0]; if (f) setForm({ ...form, [key]: await compressImage(f, dim, 0.85) }); }} /></div>;
   return <div className="mx-auto max-w-2xl px-4 py-7">
     <h1 className="text-2xl font-bold">{existing ? "Store Settings" : "Create Your Storefront"}</h1>
-    {existing && <p className="text-gray-600 mt-1">Public link: <Link href={`/store/${existing.slug}`} className="font-semibold text-brand-700 hover:underline">/store/{existing.slug}</Link>
+    {existing && <p className="text-gray-600 mt-1">Public link: <Link href={`/store/${existing.slug}`} className="vm-wrap inline-flex min-h-[44px] items-center font-semibold text-brand-700 hover:underline">/store/{existing.slug}</Link>
       {existing.verified ? " · ✓ Verified" : " · Not verified (verification is optional)"}</p>}
     <div className="mt-5"><SellerNav /></div>
-    <form className="space-y-4 rounded-lg border border-line bg-white p-6 shadow-card"
+    <form className="space-y-4 rounded-lg border border-line bg-white p-4 shadow-card sm:p-6"
       onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
         try {
           if (existing) await api("/api/me/store", { method: "PATCH", body: JSON.stringify(form) });
@@ -120,7 +135,7 @@ export function StoreForm() {
           router.push("/sell");
         } catch (err: any) { setError(err.message); setBusy(false); } }}>
       <div><label className={labelCls}>Store name *</label><input className={inputCls} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Tunde's Sneaker Plug" /></div>
-      <div><label className={labelCls}>Description</label><textarea className={inputCls} rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What do you sell? Where on campus can buyers find you?" /></div>
+      <div><label className={labelCls}>Description</label><textarea className={inputCls + " h-auto py-2.5"} rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What do you sell? Where on campus can buyers find you?" /></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div><label className={labelCls}>Main category</label>
           <select className={inputCls} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
@@ -159,17 +174,17 @@ export function SellerProducts() {
         action={<Link href="/sell/products/new" className={btnPrimary}>Add a product</Link>} />
     : <div className="space-y-3">{products.map((p) =>
         <div key={p.id} className="flex gap-3.5 rounded-lg border border-line bg-white p-3.5 shadow-card">
-          <span className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-50 text-2xl">
+          <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-50 text-2xl sm:h-20 sm:w-20">
             {p.images?.[0] ? <img src={p.images[0]} alt="" className="h-full w-full object-cover" /> : <span className="text-gray-300">—</span>}</span>
           <div className="min-w-0 flex-1">
             <p className="font-bold truncate">{p.name}</p>
             <p className="text-brand-700 font-bold">{formatNaira(p.price)}
               <span className="ml-2 text-[13px] font-medium text-muted">{p.isAvailable ? "Available" : "Unavailable"}
-              {p.stock !== null && p.stock !== undefined ? ` · ${p.stock} in stock` : ""} · {p.views} views</span></p>
+              {p.stock !== null && p.stock !== undefined ? ` · ${p.stock} in stock` : ""} · {p.views} views</span><span className="ml-2 text-[13px] font-medium text-muted">· {listedLabel(p.createdAt)}</span></p>
             <div className="mt-2 flex flex-wrap gap-2 text-sm">
-              <Link href={`/product/${p.id}`} className="font-semibold text-brand-700 hover:underline">View</Link>
-              <Link href={`/sell/products/${p.id}/edit`} className="font-semibold text-brand-700 hover:underline">Edit</Link>
-              <button className="font-semibold text-red-600 hover:underline" onClick={async () => {
+              <Link href={`/product/${p.id}`} className="-ml-2 inline-flex min-h-[44px] items-center px-2 font-semibold text-brand-700 hover:underline">View</Link>
+              <Link href={`/sell/products/${p.id}/edit`} className="inline-flex min-h-[44px] items-center px-2 font-semibold text-brand-700 hover:underline">Edit</Link>
+              <button className="inline-flex min-h-[44px] items-center px-2 font-semibold text-red-600 hover:underline" onClick={async () => {
                 if (confirm(`Delete "${p.name}"?`)) { await api(`/api/products/${p.id}`, { method: "DELETE" }); load(); } }}>Delete</button>
             </div>
           </div>
@@ -196,7 +211,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     <h1 className="text-2xl font-bold">{productId ? "Edit Product" : "Add a Product"}</h1>
     <p className="text-gray-600 mt-1">Listings publish <strong>immediately</strong> — no approval wait.</p>
     <div className="mt-5"><SellerNav /></div>
-    <form className="space-y-4 rounded-lg border border-line bg-white p-6 shadow-card"
+    <form className="space-y-4 rounded-lg border border-line bg-white p-4 shadow-card sm:p-6"
       onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
         const payload = { ...form, price: Number(form.price), stock: form.stock === "" ? null : Number(form.stock) };
         try {
@@ -208,7 +223,7 @@ export function ProductForm({ productId }: { productId?: string }) {
         <div className="flex flex-wrap gap-2">
           {form.images.map((src, i) => <span key={i} className="relative">
             <img src={src} alt="" className="h-20 w-20 rounded-lg object-cover" />
-            <button type="button" aria-label="Remove image" className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-red-500 text-xs font-bold text-white"
+            <button type="button" aria-label="Remove image" className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full bg-red-500 text-sm font-bold text-white shadow"
               onClick={() => setForm({ ...form, images: form.images.filter((_, j) => j !== i) })}>×</button></span>)}
           {form.images.length < 6 && <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-brand-200 text-brand-700">
             <span className="text-2xl">+</span><span className="text-[11px] font-semibold">Add photo</span>
@@ -220,10 +235,10 @@ export function ProductForm({ productId }: { productId?: string }) {
       <div><label className={labelCls}>Product / service name *</label>
         <input className={inputCls} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Nike Air Force 1 — Size 42" /></div>
       <div><label className={labelCls}>Description</label>
-        <textarea className={inputCls} rows={4} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+        <textarea className={inputCls + " h-auto py-2.5"} rows={4} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div><label className={labelCls}>Price (₦) *</label>
-          <input className={inputCls} type="number" min="1" step="any" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="15000" /></div>
+          <input className={inputCls} type="number" inputMode="decimal" min="1" step="any" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="15000" /></div>
         <div><label className={labelCls}>Stock / quantity (optional)</label>
           <input className={inputCls} type="number" min="0" step="1" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></div>
         <div><label className={labelCls}>Category *</label>
@@ -254,13 +269,13 @@ export function Verification() {
   return <div className="mx-auto max-w-2xl px-4 py-7">
     <h1 className="text-2xl font-bold">Seller Verification <span className="text-base font-semibold text-muted">(optional)</span></h1>
     <div className="mt-5"><SellerNav /></div>
-    <div className="rounded-lg border border-line bg-white p-6 shadow-card space-y-4">
+    <div className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6 space-y-4">
       <p className="text-gray-700">Verification is <strong>completely optional</strong>. You can create a store, publish listings and receive orders without it.
         If you choose to verify, submit your student ID (or other identity evidence) below. It is kept private, never shown on your storefront,
         and only used to review whether your store earns a <strong>Verified</strong> badge. Submitting does not guarantee approval.</p>
       {subs.length > 0 && <div className="space-y-2">{subs.map((s) =>
         <p key={s.id} className="rounded-lg bg-brand-50 px-4 py-3 text-sm">
-          {s.documentType} submitted {new Date(s.createdAt).toLocaleDateString("en-NG")} — status: <strong>{s.status}</strong></p>)}</div>}
+          {s.documentType} submitted {formatRelative(s.createdAt)} — status: <strong>{s.status}</strong></p>)}</div>}
       <form className="space-y-4" onSubmit={async (e) => { e.preventDefault();
         try { await api("/api/verification", { method: "POST", body: JSON.stringify(form) });
           setMsg("Submitted for review. Your store keeps working normally in the meantime."); load(); }
@@ -270,10 +285,10 @@ export function Verification() {
             <option>Student ID</option><option>Admission letter</option><option>Other identity evidence</option></select></div>
         <div><label className={labelCls}>Document photo</label>
           {form.documentDataUrl && <img src={form.documentDataUrl} alt="" className="mb-2 max-h-40 rounded-lg" />}
-          <input type="file" accept="image/*" className="text-sm" onChange={async (e) => {
+          <input type="file" accept="image/*" className="block w-full max-w-full py-2 text-sm file:mr-3 file:min-h-[44px] file:rounded-md file:border file:border-[#c5c6c9] file:bg-white file:px-4 file:font-semibold" onChange={async (e) => {
             const f = e.target.files?.[0]; if (f) setForm({ ...form, documentDataUrl: await compressImage(f, 1000, 0.85) }); }} /></div>
         <div><label className={labelCls}>Note (optional)</label>
-          <textarea className={inputCls} rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></div>
+          <textarea className={inputCls + " h-auto py-2.5"} rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></div>
         {msg && <p className="text-sm font-medium text-green-700">{msg}</p>}
         <button className={btnPrimary}>Submit for verification review</button>
       </form>

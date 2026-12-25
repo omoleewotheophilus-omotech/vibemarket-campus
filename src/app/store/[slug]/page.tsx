@@ -2,12 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { readDB } from "@/lib/db";
-import { EmptyState, ProductCard, RatingSummary, ReliabilityLine, ReportButton, ReviewKindBadge, Stars, VerifiedBadge, productGrid } from "@/components/ui";
+import { EmptyState, ProductCard, RatingSummary, ReliabilityLine, ReportButton, ResponseLine, ReviewKindBadge, Stars, VerifiedBadge, productGrid } from "@/components/ui";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, abs, metaDescription, ogImageFor } from "@/lib/seo";
-import { reliability, reviewSummary } from "@/lib/trust";
+import { publicSellerResponse, reliability, reviewSummary } from "@/lib/trust";
+import { formatRelative } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,8 @@ async function load(slug: string) {
       buyerName: r.buyerName || db.users.find((u) => u.id === r.buyerId)?.name || "Buyer" }));
   const campus = db.campuses.find((c) => c.id === store.campusId);
   return { store, products, reviews, campus,
-    summary: reviewSummary(reviews), sellerReliability: reliability(db, store.ownerId) };
+    summary: reviewSummary(reviews), sellerReliability: reliability(db, store.ownerId),
+    sellerResponse: publicSellerResponse(db, store) };
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
@@ -47,7 +49,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
   const data = await load((await params).slug);
   if (!data) notFound();
-  const { store, products, reviews, campus, summary, sellerReliability } = data;
+  const { store, products, reviews, campus, summary, sellerReliability, sellerResponse } = data;
   const rating = summary.rating;
   return <div className="mx-auto max-w-site px-4 py-6">
     <JsonLd data={[
@@ -65,13 +67,13 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
       <div className="h-32 sm:h-44 bg-brand-50">
         {store.coverUrl && <img src={store.coverUrl} alt={`${store.name} cover`}  className="h-full w-full object-cover" />}
       </div>
-      <div className="p-5 sm:p-7 pt-0">
-        <div className="-mt-10 mb-3 flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-brand-100 text-3xl font-bold text-brand-700">
+      <div className="p-4 pt-0 sm:p-7 sm:pt-0">
+        <div className="-mt-8 mb-3 flex h-16 w-16 sm:-mt-10 sm:h-20 sm:w-20 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-brand-100 text-3xl font-bold text-brand-700">
           {store.logoUrl ? <img src={store.logoUrl} alt={store.name} className="h-full w-full object-cover" /> : store.name.slice(0, 1).toUpperCase()}
         </div>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="flex items-center gap-2 text-2xl sm:text-3xl font-bold">{store.name}{store.verified && <VerifiedBadge />}</h1>
+          <div className="min-w-0">
+            <h1 className="vm-wrap flex flex-wrap items-center gap-2 text-[22px] font-bold sm:text-3xl">{store.name}{store.verified && <VerifiedBadge />}</h1>
             <p className="text-muted mt-1">{store.category} · {campus?.shortName} — {campus?.city}
               {!store.isAvailable && <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[12px] font-semibold">Currently unavailable</span>}</p>
           </div>
@@ -80,17 +82,18 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
         <div className="mt-3"><RatingSummary rating={summary.rating} total={summary.total}
           verifiedCount={summary.verifiedCount} customerCount={summary.customerCount} /></div>
         <div className="mt-1"><ReliabilityLine r={sellerReliability} /></div>
-        {store.description && <p className="mt-3 max-w-3xl text-gray-700 whitespace-pre-line">{store.description}</p>}
+        <ResponseLine response={sellerResponse} className="mt-1" />
+        {store.description && <p className="vm-wrap mt-3 max-w-3xl whitespace-pre-line text-gray-700">{store.description}</p>}
         <div className="mt-4 flex flex-wrap gap-2 text-sm">
           <MessageSellerButton storeId={store.id} />
-          {store.publicPhone && <a href={`tel:${store.publicPhone}`} className="rounded-md border border-brand-200 px-4 py-2 font-semibold text-brand-700">Call {store.publicPhone}</a>}
-          {store.publicEmail && <a href={`mailto:${store.publicEmail}`} className="rounded-md border border-brand-200 px-4 py-2 font-semibold text-brand-700">{store.publicEmail}</a>}
+          {store.publicPhone && <a href={`tel:${store.publicPhone}`} className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-md border border-brand-200 px-4 py-2 font-semibold text-brand-700 sm:flex-none">Call {store.publicPhone}</a>}
+          {store.publicEmail && <a href={`mailto:${store.publicEmail}`} className="vm-wrap inline-flex min-h-[44px] flex-1 items-center justify-center rounded-md border border-brand-200 px-4 py-2 font-semibold text-brand-700 sm:flex-none">{store.publicEmail}</a>}
           <span className="ml-auto"><ReportButton targetType="store" targetId={store.id} /></span>
         </div>
       </div>
     </div>
 
-    <h2 className="mt-8 mb-4 text-xl font-bold">Products from {store.name}</h2>
+    <h2 className="vm-wrap mb-4 mt-8 text-xl font-bold">Products from {store.name}</h2>
     {products.length ? <div className={productGrid}>{products.map((p) => <ProductCard key={p.id} p={p} />)}</div>
       : <EmptyState title="No products listed yet" text="This seller has not published any products yet. Check back soon." />}
 
@@ -101,12 +104,12 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
       ? <div className="grid gap-3 sm:grid-cols-2">
           {reviews.map((r) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
             <div className="flex flex-wrap items-center gap-2"><Stars rating={r.rating} /><ReviewKindBadge kind={r.kind} /></div>
-            {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
-            <p className="mt-1 text-[12px] text-muted">{r.buyerName} · {new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
+            {r.text && <p className="vm-wrap mt-1 text-gray-700">{r.text}</p>}
+            <p className="mt-1 text-[12px] text-muted">{r.buyerName} · {formatRelative(r.createdAt)}</p>
           </div>)}
         </div>
       : <p className="text-sm text-muted">No reviews yet. Bought from {store.name} before?{" "}
-          <Link href={`/review/${store.slug}`} className="font-semibold text-brand-700 hover:underline">Leave a customer review</Link>.</p>}
-    <p className="mt-8 text-sm text-muted">Selling on campus too? <Link href="/register?role=seller" className="font-semibold text-brand-700 hover:underline">Open your own storefront</Link></p>
+          <Link href={`/review/${store.slug}`} className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 hover:underline">Leave a customer review</Link>.</p>}
+    <p className="mt-8 text-sm text-muted">Selling on campus too? <Link href="/register?role=seller" className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 hover:underline">Open your own storefront</Link></p>
   </div>;
 }

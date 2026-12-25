@@ -164,12 +164,12 @@ export function PushBanner({ isSeller }: { isSeller?: boolean }) {
       <span className="flex items-center gap-2">
         <button type="button" disabled={busy}
           onClick={async () => { if (await enable()) setVisible(false); }}
-          className="min-h-[40px] rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50">
+          className="min-h-[44px] rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50">
           {busy ? "Enabling…" : "Enable notifications"}
         </button>
         {error && <span className="w-full text-center text-sm font-medium text-red-700">{error}</span>}
         <button type="button" onClick={dismiss}
-          className="min-h-[40px] rounded-md px-3 py-2 text-sm font-semibold text-muted transition hover:text-ink">
+          className="min-h-[44px] rounded-md px-3 py-2 text-sm font-semibold text-muted transition hover:text-ink">
           Not now
         </button>
       </span>
@@ -180,7 +180,7 @@ export function PushBanner({ isSeller }: { isSeller?: boolean }) {
 /** Settings card (profile + seller dashboard) with every permission state. */
 export function PushSettingsCard({ seller = false }: { seller?: boolean }) {
   const { state, busy, error, enable, disable } = usePush();
-  return <section className="rounded-lg border border-line bg-white p-6 shadow-card">
+  return <section className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6">
     <div className="flex items-start gap-3.5">
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700"><BellIcon /></span>
       <div className="min-w-0">

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { formatRelative } from "@/lib/time";
 import { api } from "@/lib/client";
 import { formatNaira } from "@/lib/types";
 import { ReviewKindBadge, Stars, StatusPill } from "@/components/ui";
@@ -38,8 +39,8 @@ export default function Admin() {
   }
   const patch = (path: string, body: any) => api(path, { method: "PATCH", body: JSON.stringify(body) });
   const del = (path: string) => api(path, { method: "DELETE", body: "{}" });
-  const btn = "rounded-full border border-gray-200 bg-white px-3 py-1.5 text-[13px] font-semibold hover:border-brand-300 hover:text-brand-700";
-  const danger = "rounded-full border border-red-200 bg-white px-3 py-1.5 text-[13px] font-semibold text-red-700 hover:bg-red-50";
+  const btn = "inline-flex min-h-[44px] items-center rounded-full border border-gray-200 bg-white px-3.5 py-2 text-[13px] font-semibold hover:border-brand-300 hover:text-brand-700";
+  const danger = "inline-flex min-h-[44px] items-center rounded-full border border-red-200 bg-white px-3.5 py-2 text-[13px] font-semibold text-red-700 hover:bg-red-50";
 
   if (denied) return <div className="mx-auto max-w-md px-4 py-16 text-center">
     <h1 className="text-2xl font-bold">Admin access required</h1>
@@ -49,13 +50,13 @@ export default function Admin() {
   if (!role) return <p className="py-16 text-center text-muted">Loading admin panel…</p>;
   const s = data.stats || {};
 
-  return <div className="mx-auto max-w-site px-4 py-7">
-    <h1 className="text-2xl sm:text-3xl font-bold">Admin Panel
-      <span className="ml-2 align-middle rounded-full bg-brand-600 px-2.5 py-1 text-[12px] font-bold text-white">
+  return <div className="mx-auto max-w-site px-4 py-6 sm:py-7 lg:px-8">
+    <h1 className="flex flex-wrap items-center gap-2 text-2xl sm:text-3xl font-bold">Admin Panel
+      <span className="rounded-full bg-brand-600 px-2.5 py-1 text-[12px] font-bold text-white">
         {isFull ? "Full admin" : "Sub admin"}</span></h1>
-    <nav className="mt-5 flex gap-2 overflow-x-auto pb-1 -mx-4 px-4">
+    <nav className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 pb-1" aria-label="Admin sections">
       {TABS.filter((t) => t !== "Analytics" || isFull).map((t) => <button key={t} onClick={() => setTab(t)}
-        className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${tab === t ? "bg-brand-600 text-white" : "border border-brand-200 bg-white text-brand-700"}`}>{t}</button>)}
+        className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 py-2 text-sm font-semibold ${tab === t ? "bg-brand-600 text-white" : "border border-brand-200 bg-white text-brand-700"}`}>{t}</button>)}
     </nav>
 
     {tab === "Overview" && isFull && data.emailSendingConfigured === false && (
@@ -84,10 +85,10 @@ export default function Admin() {
     {tab === "Reports" && <div className="mt-2 space-y-3">
       {(data.reports || []).length === 0 && <p className="text-muted">No reports.</p>}
       {(data.reports || []).map((r: any) => <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
-        <p className="font-bold">{r.targetType}: {r.targetName || r.targetId}
+        <p className="vm-wrap font-bold">{r.targetType}: {r.targetName || r.targetId}
           <span className={`ml-2 rounded-full px-2 py-0.5 text-[12px] font-bold ${r.status === "open" ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>{r.status}</span></p>
         <p className="text-sm text-gray-600 mt-1">{r.reason}{r.details ? ` — ${r.details}` : ""}</p>
-        <p className="text-[12px] text-muted mt-1">By {r.reporterName} · {new Date(r.createdAt).toLocaleString("en-NG")}</p>
+        <p className="text-[12px] text-muted mt-1">By {r.reporterName} · {formatRelative(r.createdAt)}</p>
         {r.status === "open" && <div className="mt-3 flex flex-wrap gap-2">
           <button className={btn} onClick={() => act(() => patch(`/api/admin/reports/${r.id}`, {}))}>Mark reviewed</button>
           {r.targetType === "product" && <>
@@ -100,13 +101,13 @@ export default function Admin() {
 
     {tab === "Users" && <div className="mt-2 space-y-3">
       {(data.users || []).map((u: any) => <div key={u.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
-        <p className="font-bold">{u.name} <span className="font-medium text-muted text-sm">{u.email}</span>
+        <p className="vm-wrap font-bold">{u.name} <span className="font-medium text-muted text-sm">{u.email}</span>
           {u.adminRole && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">{u.adminRole}</span>}
           {u.emailVerified
             ? <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">Email verified</span>
             : <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Email not verified</span>}
           {u.isSuspended && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">Suspended</span>}</p>
-        <p className="text-[13px] text-muted mt-0.5">{u.role}{u.storeName ? ` · ${u.storeName}` : ""} · {u.campusId} · warnings: {u.warnings}
+        <p className="text-[13px] text-muted mt-0.5">{u.role}{u.storeName ? ` · ${u.storeName}` : ""} · {u.campusId} · joined {formatRelative(u.createdAt)} · warnings: {u.warnings}
           {u.reliability && <> · completed orders: {u.reliability.completedOrders} · no-shows: {u.reliability.noShows}
             · cancelled after confirm: {u.reliability.cancelledAfterConfirm}
             {u.reliability.warning && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">⚠ reliability warning</span>}</>}</p>
@@ -133,8 +134,8 @@ export default function Admin() {
       {(data.listings || []).length === 0 && <p className="text-muted">No listings yet.</p>}
       {(data.listings || []).map((p: any) => <div key={p.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white p-4 shadow-card">
         <div className="min-w-0 flex-1">
-          <Link href={`/product/${p.id}`} className="font-bold hover:text-brand-700">{p.name}</Link>
-          <p className="text-[13px] text-muted">{p.storeName} · {formatNaira(p.price)} · {p.isAvailable ? "Available" : "Hidden/unavailable"} · {p.views} views</p>
+          <Link href={`/product/${p.id}`} className="vm-wrap inline-flex min-h-[44px] items-center font-bold hover:text-brand-700">{p.name}</Link>
+          <p className="text-[13px] text-muted">{p.storeName} · {formatNaira(p.price)} · {p.isAvailable ? "Available" : "Hidden/unavailable"} · {p.views} views · listed {formatRelative(p.createdAt)}</p>
         </div>
         {p.isAvailable
           ? <button className={btn} onClick={() => act(() => patch(`/api/admin/listings/${p.id}`, { action: "hide" }))}>Hide</button>
@@ -147,9 +148,9 @@ export default function Admin() {
       {(data.stores || []).length === 0 && <p className="text-muted">No stores yet.</p>}
       {(data.stores || []).map((st: any) => <div key={st.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white p-4 shadow-card">
         <div className="min-w-0 flex-1">
-          <Link href={`/store/${st.slug}`} className="font-bold hover:text-brand-700">{st.name}</Link>
+          <Link href={`/store/${st.slug}`} className="vm-wrap inline-flex min-h-[44px] items-center font-bold hover:text-brand-700">{st.name}</Link>
           {st.verified && <span className="ml-2 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">✓ Verified</span>}
-          <p className="text-[13px] text-muted">{st.category} · {st.campusId} · {st.productCount} products</p>
+          <p className="text-[13px] text-muted">{st.category} · {st.campusId} · {st.productCount} products · created {formatRelative(st.createdAt)}</p>
         </div>
         {isFull && <button className={danger} onClick={() => act(() => del(`/api/admin/stores/${st.id}`), `Remove store "${st.name}" and its products?`)}>Remove store</button>}
       </div>)}
@@ -160,10 +161,10 @@ export default function Admin() {
       {(data.verification || []).map((v: any) => <div key={v.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
         <p className="font-bold">{v.storeName || v.userName} <span className="font-medium text-muted text-sm">{v.documentType} · {v.status}</span></p>
         {v.note && <p className="text-sm text-gray-600 mt-1">{v.note}</p>}
-        {v.documentDataUrl && <img src={v.documentDataUrl} alt="Verification document" className="mt-3 max-h-72 rounded-lg border border-line" />}
-        <p className="text-[12px] text-muted mt-2">{new Date(v.createdAt).toLocaleString("en-NG")} · document is private, never shown publicly</p>
-        {v.status === "pending" && <div className="mt-3 flex gap-2">
-          <button className="rounded-md bg-brand-600 px-4 py-2 text-sm font-bold text-white hover:bg-brand-700"
+        {v.documentDataUrl && <img src={v.documentDataUrl} alt="Verification document" className="mt-3 max-h-72 w-full max-w-full rounded-lg border border-line object-contain" />}
+        <p className="text-[12px] text-muted mt-2">{formatRelative(v.createdAt)} · document is private, never shown publicly</p>
+        {v.status === "pending" && <div className="mt-3 flex flex-wrap gap-2">
+          <button className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-4 py-2 text-sm font-bold text-white hover:bg-brand-700"
             onClick={() => act(() => patch(`/api/admin/verification/${v.id}`, { status: "approved" }), "Approve verification? The store gets the Verified badge.")}>Approve → Verified badge</button>
           <button className={danger} onClick={() => act(() => patch(`/api/admin/verification/${v.id}`, { status: "rejected" }))}>Reject</button>
         </div>}
@@ -175,7 +176,7 @@ export default function Admin() {
       {(data.orders || []).map((o: any) => <Link key={o.id} href={`/orders/${o.id}`}
         className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-white p-4 shadow-card">
         <span className="min-w-0 flex-1"><span className="font-bold">{o.productName}</span>
-          <span className="block text-[13px] text-muted">{o.reference} · {o.storeName} · {o.buyerName} · {formatNaira(o.total)}</span></span>
+          <span className="block text-[13px] text-muted">{o.reference} · {o.storeName} · {o.buyerName} · {formatNaira(o.total)} · ordered {formatRelative(o.createdAt)}</span></span>
         <StatusPill status={o.status} /></Link>)}
     </div>}
 
@@ -183,19 +184,19 @@ export default function Admin() {
       const a = data.analytics;
       if (!a) return <p className="mt-4 text-muted">Analytics could not be loaded.</p>;
       const card = (t: string, v: any, sub?: string) =>
-        <div key={t} className="rounded-lg border border-line bg-white p-5 shadow-card">
-          <p className="text-3xl font-bold text-brand-700">{v ?? "—"}</p>
+        <div key={t} className="min-w-0 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
+          <p className="vm-wrap text-2xl font-bold text-brand-700 sm:text-3xl">{v ?? "—"}</p>
           <p className="text-sm text-muted mt-1">{t}</p>
           {sub && <p className="text-[12px] text-muted">{sub}</p>}</div>;
       const maxDaily = Math.max(1, ...a.traffic.daily.map((d: any) => d.pageViews));
       const list = (title: string, items: any[]) =>
-        <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+        <div className="min-w-0 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
           <h3 className="font-bold mb-3">{title}</h3>
           {items.length === 0 ? <p className="text-sm text-muted">No data yet — this fills in as people visit.</p>
             : <ul className="space-y-2">{items.map((i: any) =>
               <li key={i.name} className="flex items-center gap-3 text-sm">
                 <span className="min-w-0 flex-1 truncate">{i.name}</span>
-                <span className="h-2.5 rounded-full bg-brand-500" style={{ width: `${Math.max(6, (i.count / items[0].count) * 90)}px` }} />
+                <span className="h-2.5 shrink-0 rounded-full bg-brand-500" style={{ width: `${Math.max(6, (i.count / items[0].count) * 64)}px` }} />
                 <strong className="w-8 text-right">{i.count}</strong></li>)}</ul>}
         </div>;
       const funnelMax = Math.max(1, a.funnel30.pageViews);
@@ -213,7 +214,7 @@ export default function Admin() {
             "Order value, not platform revenue")}
         </div>
 
-        <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+        <div className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
           <h3 className="font-bold">Page views — last 30 days</h3>
           {a.traffic.last30.pageViews === 0
             ? <p className="mt-2 text-sm text-muted">No visits tracked yet. Tracking starts from today — check back tomorrow.</p>
@@ -227,20 +228,20 @@ export default function Admin() {
               </div>}
         </div>
 
-        <div className="rounded-lg border border-line bg-white p-5 shadow-card">
+        <div className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-5">
           <h3 className="font-bold mb-3">Conversion funnel — last 30 days</h3>
           {[["Page views", a.funnel30.pageViews], ["Product views", a.funnel30.productViews],
             ["Orders placed", a.funnel30.orders], ["Orders completed", a.funnel30.completed]].map(([t, v]: any) =>
             <div key={t} className="mb-2.5 flex items-center gap-3 text-sm">
-              <span className="w-36 shrink-0">{t}</span>
-              <span className="h-4 rounded bg-brand-500" style={{ width: `${Math.max(2, (v / funnelMax) * 100)}%` }} />
+              <span className="w-28 shrink-0 sm:w-36">{t}</span>
+              <span className="min-w-0 flex-1"><span className="block h-4 rounded bg-brand-500" style={{ width: `${Math.max(2, (v / funnelMax) * 100)}%` }} /></span>
               <strong>{v}</strong>
             </div>)}
           <p className="mt-2 text-[13px] text-muted">
             Pay on delivery: {a.orders.payOnDelivery30} orders · Pay before delivery: {a.orders.payBefore30} orders (30 days)</p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
           {list("Top products viewed (30 days)", a.topProducts)}
           {list("Top stores viewed (30 days)", a.topStores)}
           {list("Top searches (30 days)", a.topSearches)}
@@ -267,7 +268,7 @@ export default function Admin() {
           <span className="font-bold">{r.storeName}</span>
           {r.productName && <span className="text-sm text-muted">· {r.productName}</span>}</div>
         {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
-        <p className="mt-1 text-[12px] text-muted">By {r.buyerName} · {new Date(r.createdAt).toLocaleString("en-NG")}</p>
+        <p className="mt-1 text-[12px] text-muted">By {r.buyerName} · {formatRelative(r.createdAt)}</p>
         <div className="mt-3">
           <button className={danger}
             onClick={() => act(() => del(`/api/admin/reviews/${r.id}`), "Remove this review permanently? This is recorded in the audit log.")}>
@@ -280,8 +281,8 @@ export default function Admin() {
       {(data.audit || []).length === 0 && <p className="text-muted">No admin actions recorded yet.</p>}
       {(data.audit || []).map((a: any) => <div key={a.id} className="rounded-lg border border-line bg-white px-4 py-3 text-sm shadow-card">
         <strong>{a.actorName}</strong> <span className="text-muted">({a.actorRole})</span> — {a.action}
-        <span className="text-muted"> · {a.targetType} {a.targetId}{a.reason ? ` · ${a.reason}` : ""}</span>
-        <span className="block text-[12px] text-muted">{new Date(a.createdAt).toLocaleString("en-NG")}</span>
+        <span className="vm-wrap text-muted"> · {a.targetType} {a.targetId}{a.reason ? ` · ${a.reason}` : ""}</span>
+        <span className="block text-[12px] text-muted">{formatRelative(a.createdAt)}</span>
       </div>)}
     </div>}
   </div>;

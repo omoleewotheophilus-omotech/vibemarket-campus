@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
+import { formatRelative } from "@/lib/time";
 import { api, btnPrimary, inputCls, labelCls } from "@/lib/client";
 import { RatingSummary, ReliabilityLine, ReviewKindBadge, Stars, VerifiedBadge } from "@/components/ui";
 
@@ -27,7 +28,7 @@ export default function ReviewStore({ params }: { params: Promise<{ slug: string
   const next = encodeURIComponent(`/review/${slug}`);
 
   return <div className="mx-auto max-w-2xl px-4 py-7 space-y-5">
-    <div className="rounded-lg border border-line bg-white p-6 shadow-card text-center">
+    <div className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6 text-center">
       <span className="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-brand-100 text-2xl font-bold text-brand-700">
         {store.logoUrl ? <img src={store.logoUrl} alt="" className="h-full w-full object-cover" />
           : store.name.slice(0, 1).toUpperCase()}
@@ -40,11 +41,11 @@ export default function ReviewStore({ params }: { params: Promise<{ slug: string
           verifiedCount={store.verifiedReviewCount} customerCount={store.customerReviewCount} />
       </div>
       <div className="mt-1 flex justify-center"><ReliabilityLine r={store.reliability} /></div>
-      <Link href={`/store/${store.slug}`} className="mt-3 inline-block text-sm font-semibold text-brand-700 hover:underline">
+      <Link href={`/store/${store.slug}`} className="mt-2 inline-flex min-h-[44px] items-center text-sm font-semibold text-brand-700 hover:underline">
         Visit storefront →</Link>
     </div>
 
-    <div className="rounded-lg border border-line bg-white p-6 shadow-card">
+    <div className="rounded-lg border border-line bg-white p-4 shadow-card sm:p-6">
       <h2 className="text-lg font-bold">{data.myReview ? "Your customer review" : "Leave a customer review"}</h2>
       <p className="mt-1 text-sm text-gray-600">
         Bought from {store.name} before? Your review helps other students trust this seller.
@@ -84,7 +85,7 @@ export default function ReviewStore({ params }: { params: Promise<{ slug: string
             </div>
             <div>
               <label className={labelCls}>Your review</label>
-              <textarea className={inputCls} rows={3} value={text} onChange={(e) => setText(e.target.value)}
+              <textarea className={inputCls + " h-auto py-2.5"} rows={3} value={text} onChange={(e) => setText(e.target.value)}
                 placeholder="What did you buy? How was the quality, price and the seller?" />
             </div>
             <button disabled={busy} className={btnPrimary + " w-full py-3"}>
@@ -100,7 +101,7 @@ export default function ReviewStore({ params }: { params: Promise<{ slug: string
         <div key={r.id} className="rounded-lg border border-line bg-white p-4 shadow-card">
           <div className="flex flex-wrap items-center gap-2"><Stars rating={r.rating} /><ReviewKindBadge kind={r.kind} /></div>
           {r.text && <p className="mt-1 text-gray-700">{r.text}</p>}
-          <p className="mt-1 text-[12px] text-muted">{r.buyerName} · {new Date(r.createdAt).toLocaleDateString("en-NG")}</p>
+          <p className="mt-1 text-[12px] text-muted">{r.buyerName} · {formatRelative(r.createdAt)}</p>
         </div>)}</div>
     </section>}
   </div>;

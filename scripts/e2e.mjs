@@ -505,6 +505,39 @@ if (CLAIM) {
 }
 
 
+// --- seller response time + last active (bucketed, private exact times) ---
+{
+  const anon4 = client();
+  r = await anon4(`/api/stores/${store.slug}`);
+  const resp = r.data.store.response;
+  check("storefront exposes bucketed response label", !!resp && typeof resp.label === "string" && /Usually responds/.test(resp.label), JSON.stringify(resp));
+  check("public response has labels only (no exact times/counts)",
+    !!resp && Object.keys(resp).sort().join(",") === "isNewSeller,label,lastActiveLabel"
+    && !JSON.stringify(resp).includes("T"), JSON.stringify(resp));
+  check("last active is a bucketed label", !!resp && /Active/.test(resp.lastActiveLabel || ""), JSON.stringify(resp));
+  r = await anon4(`/api/products/${product.id}`);
+  check("product page seller card has response label", /Usually responds/.test(r.data.store?.response?.label || ""), JSON.stringify(r.data.store?.response));
+  check("product card data has storeResponse", /Usually responds/.test(r.data.product?.storeResponse?.label || ""));
+  r = await seller("/api/seller/dashboard");
+  check("seller dashboard shows own response stats",
+    r.data.response && r.data.response.sampleSize >= 3 && typeof r.data.response.medianMinutes === "number",
+    JSON.stringify(r.data.response));
+  r = await seller("/api/bootstrap");
+  check("bootstrap never exposes raw lastActiveAt", !("lastActiveAt" in (r.data.user || {})));
+  // brand-new seller: honest "New seller", no invented label
+  const fresh = client();
+  const freshEmail = `fresh${stamp}@example.com`;
+  r = await fresh("/api/auth/register", { method: "POST", body: { name: "Fresh Seller", email: freshEmail, password: "password123", role: "seller", campusId: "lasustech" } });
+  await verifyWithOutbox(fresh, freshEmail);
+  r = await fresh("/api/stores", { method: "POST", body: { name: `Fresh Store ${stamp}`, category: "Other", campusId: "lasustech", description: "New here" } });
+  const freshSlug = r.data.store?.slug;
+  r = await anon4(`/api/stores/${freshSlug}`);
+  check("new seller shows New seller, no fake response stats",
+    r.data.store?.response?.label === null && r.data.store?.response?.isNewSeller === true,
+    JSON.stringify(r.data.store?.response));
+}
+
+
 console.log(results.join("\n"));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

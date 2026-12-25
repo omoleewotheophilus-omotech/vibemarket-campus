@@ -31,7 +31,7 @@ export default function Stores() {
       {stores === null ? <p className="py-10 text-center text-muted">Loading stores…</p>
         : stores.length === 0 ? <EmptyState title="No stores found"
             text="No storefronts match yet. Student sellers can open a store in minutes — listings publish immediately."
-            action={<Link href="/register?role=seller" className="inline-flex rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Open your storefront</Link>} />
+            action={<Link href="/register?role=seller" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Open your storefront</Link>} />
         : <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">{stores.map((s) => <StoreCard key={s.id} s={s} />)}</div>}
     </div>
   </div>;

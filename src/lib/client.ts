@@ -24,7 +24,7 @@ export function compressImage(file: File, maxDim = 1000, quality = 0.82): Promis
     img.src = url;
   });
 }
-export const inputCls = "h-11 w-full rounded-md border border-[#c5c6c9] bg-white px-3 text-[15px] text-ink placeholder:text-muted outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-100";
+export const inputCls = "h-11 w-full rounded-md border border-[#c5c6c9] bg-white px-3 text-base sm:text-[15px] text-ink placeholder:text-muted outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-100";
 export const labelCls = "mb-1.5 block text-sm font-semibold text-ink";
 export const btnPrimary = "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-brand-600 px-5 py-2.5 text-[15px] font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50";
 export const btnGhost = "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-[#c5c6c9] bg-white px-5 py-2.5 text-[15px] font-semibold text-ink transition hover:border-ink disabled:opacity-50";

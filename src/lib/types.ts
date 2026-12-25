@@ -44,7 +44,9 @@ export interface User { id:string; name:string; email:string; passwordHash:strin
    *  registrations are explicitly set to false until they enter the code. */
   emailVerified?:boolean;
   verifyCodeHash?:string; verifyCodeExpiry?:string;
-  verifyCodeAttempts?:number; verifyCodeLastSentAt?:string; }
+  verifyCodeAttempts?:number; verifyCodeLastSentAt?:string;
+  /** Internal only — never exposed raw; public UI gets bucketed labels. */
+  lastActiveAt?:string; }
 export interface Campus { id:string; name:string; shortName:string; city:string; isDefault?:boolean }
 export interface Store { id:string; ownerId:string; name:string; slug:string; description:string;
   category:string; campusId:string; logoUrl?:string; coverUrl?:string;

@@ -13,9 +13,9 @@ export default function Saved() {
     <div className="mt-6">
       {products === null ? <p className="py-10 text-center text-muted">Loading…</p>
       : needLogin ? <EmptyState title="Log in to see saved products" text="Save products you like and find them here anytime."
-          action={<Link href="/login?next=/saved" className="inline-flex rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Log in</Link>} />
+          action={<Link href="/login?next=/saved" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Log in</Link>} />
       : products.length === 0 ? <EmptyState title="No saved products yet" text="Tap Save on any product and it will wait for you here."
-          action={<Link href="/explore" className="inline-flex rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Explore products</Link>} />
+          action={<Link href="/explore" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Explore products</Link>} />
       : <div className={productGrid}>{products.map((p) => <ProductCard key={p.id} p={p} />)}</div>}
     </div>
   </div>;

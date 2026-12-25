@@ -2,6 +2,7 @@ import Link from "next/link";
 import { readDB } from "@/lib/db";
 import { CATEGORIES } from "@/lib/types";
 import { EmptyState, ProductCard, Section, StoreCard, productGrid } from "@/components/ui";
+import { publicSellerResponse } from "@/lib/trust";
 import HeroSearch from "@/components/HeroSearch";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, SITE_DESCRIPTION, abs } from "@/lib/seo";
@@ -39,7 +40,7 @@ export default async function Home() {
     (b.views + db.savedProducts.filter((s) => s.productId === b.id).length * 3) -
     (a.views + db.savedProducts.filter((s) => s.productId === a.id).length * 3)).slice(0, 8);
   const stores = [...db.stores].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8)
-    .map((s) => ({ ...s, productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length }));
+    .map((s) => ({ ...s, response: publicSellerResponse(db, s), productCount: db.products.filter((p) => p.storeId === s.id && p.isAvailable).length }));
   const sellCta = <Link href="/register?role=seller" className="inline-flex min-h-[44px] items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white transition hover:bg-brand-700">Open your storefront</Link>;
   const popularSearches = ["Sneakers", "iPhone", "Jollof", "Textbooks", "Skincare", "Haircut"];
 
@@ -56,9 +57,9 @@ export default async function Home() {
           "query-input": "required name=search_term_string" } },
     ]} />
     <section className="border-b border-line bg-[#f7f5fb]">
-      <div className="mx-auto grid max-w-site items-center gap-10 px-4 py-12 sm:py-16 lg:grid-cols-[1.15fr_.85fr] lg:px-8">
-        <div>
-        <h1 className="max-w-2xl text-[32px] font-bold leading-[1.15] tracking-tight text-ink sm:text-[44px]">
+      <div className="mx-auto grid max-w-site items-center gap-10 px-4 py-10 sm:py-16 lg:grid-cols-[1.15fr_.85fr] lg:px-8">
+        <div className="min-w-0">
+        <h1 className="max-w-2xl text-[28px] min-[400px]:text-[32px] font-bold leading-[1.15] tracking-tight text-ink sm:text-[44px]">
           Everything you need, <span className="text-brand-700">right around campus.</span>
         </h1>
         <p className="mt-4 max-w-xl text-base text-[#62646a] sm:text-lg">
@@ -69,7 +70,7 @@ export default async function Home() {
           <span className="font-semibold text-ink">Popular:</span>
           {popularSearches.map((s) => (
             <Link key={s} href={`/explore?search=${encodeURIComponent(s)}`}
-              className="rounded-full border border-[#c5c6c9] bg-white px-3 py-1 text-[13px] font-medium text-[#62646a] transition hover:border-ink hover:text-ink">{s}</Link>
+              className="inline-flex min-h-[40px] items-center rounded-full border border-[#c5c6c9] bg-white px-3.5 py-1.5 text-[13px] font-medium text-[#62646a] transition hover:border-ink hover:text-ink">{s}</Link>
           ))}
         </p>
         </div>
@@ -98,11 +99,11 @@ export default async function Home() {
     </section>
 
     <Section title="Shop by category">
-      <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 min-[480px]:grid-cols-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">
         {CATEGORIES.map((c) => {
           const count = avail.filter((p) => p.category === c).length;
           return <Link key={c} href={`/explore?category=${encodeURIComponent(c)}`}
-            className="group rounded-lg border border-line bg-white p-4 transition hover:border-brand-200 hover:shadow-card">
+            className="group min-w-0 rounded-lg border border-line bg-white p-4 transition hover:border-brand-200 hover:shadow-card">
             <svg className="h-7 w-7 text-brand-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={CATEGORY_ICONS[c]} /></svg>
             <div className="mt-3 text-sm font-semibold leading-snug text-ink group-hover:text-brand-700">{c}</div>
             <div className="mt-0.5 text-[13px] text-muted">{count} listing{count === 1 ? "" : "s"}</div>
@@ -126,7 +127,7 @@ export default async function Home() {
     </Section>
 
     <section className="mx-auto max-w-site px-4 pb-14 lg:px-8">
-      <div className="rounded-lg border border-line bg-[#f7f5fb] px-6 py-8 sm:flex sm:items-center sm:justify-between sm:gap-8">
+      <div className="rounded-lg border border-line bg-[#f7f5fb] px-5 py-7 sm:px-6 sm:py-8 sm:flex sm:items-center sm:justify-between sm:gap-8">
         <div>
           <h3 className="text-xl font-bold text-ink">Shop your campus, or every campus in Lagos</h3>
           <p className="mt-1.5 max-w-2xl text-[15px] text-[#62646a]">Order in-app, chat with the seller, arrange delivery or campus collection, and pay them directly. From LASUSTECH and UNILAG to LASU, YABATECH and beyond.</p>

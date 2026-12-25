@@ -2,7 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { overflow-x: clip; -webkit-tap-highlight-color: transparent; }
+img, video { max-width: 100%; }
+/* Long names, emails and URLs must wrap instead of pushing the page sideways */
+.vm-wrap { overflow-wrap: anywhere; }
+/* Prevent iOS Safari auto-zoom on focus: form text must be >=16px on phones */
+@media (max-width: 767px) {
+  input, select, textarea { font-size: 16px !important; }
+}
 body { @apply bg-white text-ink antialiased; font-size: 15px; line-height: 1.5; }
 ::selection { background: #ece4fa; }
 

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { formatNaira } from "@/lib/types";
+import { listedLabel } from "@/lib/time";
 
 export type ProductT = any; export type StoreT = any;
 
@@ -44,6 +45,20 @@ export function ReliabilityLine({ r, label = "Completed orders" }: { r?: any; la
   </p>;
 }
 
+/** Bucketed seller response time + last-active (server-computed labels
+ *  only). New sellers honestly show "New seller", never invented stats. */
+export function ResponseLine({ response, className = "" }: { response?: any; className?: string }) {
+  if (!response) return null;
+  const main = response.label || (response.isNewSeller ? "New seller" : null);
+  if (!main && !response.lastActiveLabel) return null;
+  return <p className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-muted ${className}`}>
+    <svg className="h-3.5 w-3.5 shrink-0 text-brand-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+    {main && <span className="font-medium text-ink">{main}</span>}
+    {main && response.lastActiveLabel && <span aria-hidden="true">·</span>}
+    {response.lastActiveLabel && <span>{response.lastActiveLabel}</span>}
+  </p>;
+}
+
 export function Avatar({ name, src, size = "h-6 w-6 text-[11px]" }: { name: string; src?: string; size?: string }) {
   return <span className={`flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-100 font-bold text-brand-700`}>
     {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : (name || "S").slice(0, 1).toUpperCase()}
@@ -51,7 +66,7 @@ export function Avatar({ name, src, size = "h-6 w-6 text-[11px]" }: { name: stri
 }
 
 export function EmptyState({ title, text, action }: { title: string; text: string; action?: React.ReactNode }) {
-  return <div className="rounded-lg border border-line bg-[#fafafa] px-6 py-12 text-center">
+  return <div className="rounded-lg border border-line bg-[#fafafa] px-5 py-10 text-center sm:px-6 sm:py-12">
     <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600">
       <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16l-1.2 12.2a1 1 0 0 1-1 .8H6.2a1 1 0 0 1-1-.8L4 7Z" /><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4" /></svg>
     </div>
@@ -65,7 +80,7 @@ function SaveHeart({ productId }: { productId: string }) {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   return <button type="button" aria-label={saved ? "Remove from saved" : "Save product"} aria-pressed={saved} disabled={busy}
-    className={`flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-gray-100 ${saved ? "text-red-500" : "text-muted hover:text-ink"}`}
+    className={`flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gray-100 ${saved ? "text-red-500" : "text-muted hover:text-ink"}`}
     onClick={async (e) => {
       e.preventDefault(); e.stopPropagation();
       setBusy(true);
@@ -93,7 +108,7 @@ export function ProductCard({ p }: { p: ProductT }) {
           </div>}
       {!p.isAvailable && <span className="absolute left-2 top-2 rounded bg-white/95 px-2 py-0.5 text-[11px] font-semibold text-muted shadow-card">Unavailable</span>}
     </div>
-    <div className="flex flex-1 flex-col px-3.5 pb-3 pt-3">
+    <div className="flex min-w-0 flex-1 flex-col px-3 pb-2.5 pt-3 sm:px-3.5 sm:pb-3">
       <div className="flex items-center gap-2">
         <Avatar name={p.storeName || "Store"} src={p.storeLogoUrl} />
         <span className="truncate text-sm font-semibold text-ink">{p.storeName}</span>
@@ -107,10 +122,10 @@ export function ProductCard({ p }: { p: ProductT }) {
             <span className="text-muted">({p.storeReviewCount || p.reviewCount})</span>
             {p.storeReliability?.warning && <span className="text-amber-600" title="Repeated no-shows reported">⚠</span>}
           </p>
-        : <p className="mt-1 truncate text-[13px] text-muted">{p.category}</p>}
+        : <p className="mt-1 truncate text-[13px] text-muted">{p.category}{p.createdAt ? ` · ${listedLabel(p.createdAt)}` : ""}</p>}
       <div className="mt-auto flex items-center justify-between border-t border-line pt-2.5 [margin-top:auto]">
         <span className="-ml-2"><SaveHeart productId={p.id} /></span>
-        <p className="text-sm text-muted">From <span className="text-base font-bold text-ink">{formatNaira(p.price)}</span></p>
+        <p className="whitespace-nowrap text-[13px] text-muted sm:text-sm">From <span className="text-[15px] font-bold text-ink sm:text-base">{formatNaira(p.price)}</span></p>
       </div>
     </div>
   </Link>;
@@ -131,6 +146,7 @@ export function StoreCard({ s }: { s: StoreT }) {
         <Stars rating={s.rating} /><strong>{Number(s.rating).toFixed(1)}</strong>
         <span className="text-muted">({s.reviewCount})</span>
         {s.reliability?.warning && <span className="text-amber-600" title="Repeated no-shows reported">⚠</span>}</p>}
+      <ResponseLine response={s.response} className="mt-2" />
       <p className="mt-auto border-t border-line pt-3 text-[13px] text-muted [margin-top:auto]">
         {s.category} · {s.productCount ?? 0} product{(s.productCount ?? 0) === 1 ? "" : "s"} available
         {s.reliability?.completedOrders > 0 && <> · {s.reliability.completedOrders} completed order{s.reliability.completedOrders === 1 ? "" : "s"}</>}
@@ -140,15 +156,15 @@ export function StoreCard({ s }: { s: StoreT }) {
 }
 
 export function Section({ title, href, children }: { title: string; href?: string; children: React.ReactNode }) {
-  return <section className="mx-auto max-w-site px-4 py-8 lg:px-8">
+  return <section className="mx-auto max-w-site px-4 py-7 sm:py-8 lg:px-8">
     <div className="mb-5 flex items-end justify-between gap-4">
-      <h2 className="text-[22px] font-bold leading-tight text-ink">{title}</h2>
-      {href && <Link href={href} className="shrink-0 text-sm font-semibold text-brand-700 hover:underline">See all</Link>}
+      <h2 className="min-w-0 text-xl font-bold leading-tight text-ink sm:text-[22px]">{title}</h2>
+      {href && <Link href={href} className="-my-2 inline-flex min-h-[44px] shrink-0 items-center px-1 text-sm font-semibold text-brand-700 hover:underline">See all</Link>}
     </div>
     {children}
   </section>;
 }
-export const productGrid = "grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-5 xl:grid-cols-4";
+export const productGrid = "grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 md:gap-5 xl:grid-cols-4";
 
 export function StatusPill({ status }: { status: string }) {
   const colors: Record<string, string> = {
@@ -169,7 +185,7 @@ export function StatusPill({ status }: { status: string }) {
 }
 
 export function ReportButton({ targetType, targetId }: { targetType: string; targetId: string }) {
-  return <button className="text-sm font-medium text-muted underline-offset-2 transition hover:text-red-600 hover:underline"
+  return <button className="-mx-2 inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-muted underline-offset-2 transition hover:text-red-600 hover:underline"
     onClick={async () => {
       const reason = window.prompt("Why are you reporting this? (e.g. suspected scam, fake listing, misleading description)");
       if (!reason) return;

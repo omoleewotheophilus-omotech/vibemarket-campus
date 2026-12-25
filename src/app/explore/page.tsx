@@ -35,13 +35,13 @@ function ExploreInner() {
     return () => clearTimeout(t);
   }, [search, category, campus, min, max, availableOnly, sort]);
 
-  const filterCls = "h-11 rounded-md border border-[#c5c6c9] bg-white px-3 text-sm font-medium text-ink outline-none transition hover:border-ink focus:border-brand-600 focus:ring-2 focus:ring-brand-100";
-  return <div className="mx-auto max-w-site px-4 py-8 lg:px-8">
-    <h1 className="text-[26px] font-bold leading-tight text-ink">{category || "Explore the marketplace"}</h1>
+  const filterCls = "h-11 min-w-0 rounded-md border border-[#c5c6c9] bg-white px-3 text-base sm:text-sm font-medium text-ink outline-none transition hover:border-ink focus:border-brand-600 focus:ring-2 focus:ring-brand-100";
+  return <div className="mx-auto max-w-site px-4 py-6 sm:py-8 lg:px-8">
+    <h1 className="vm-wrap text-[24px] font-bold leading-tight text-ink sm:text-[26px]">{category || "Explore the marketplace"}</h1>
     <p className="mt-1 text-[15px] text-muted">Real listings from student sellers across Lagos campuses, priced in ₦.</p>
 
-    <div className="mt-6 flex flex-wrap items-center gap-2.5">
-      <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+    <div className="mt-6 grid grid-cols-2 items-center gap-2.5 sm:flex sm:flex-wrap">
+      <div className="relative col-span-2 min-w-0 flex-1 sm:col-span-1 sm:min-w-[220px] sm:max-w-sm">
         <svg className="pointer-events-none absolute left-3 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.35-4.35" /></svg>
         <input className={filterCls + " w-full pl-9"} placeholder="Search product or store…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
       </div>
@@ -53,18 +53,18 @@ function ExploreInner() {
         <option value="">All campuses</option>
         {campuses.map((c) => <option key={c.id} value={c.id}>{c.shortName} — {c.city}</option>)}
       </select>
-      <div className="flex items-center gap-1.5">
-        <input className={filterCls + " w-[110px]"} type="number" min="0" placeholder="Min ₦" value={min} onChange={(e) => setMin(e.target.value)} aria-label="Minimum price" />
+      <div className="col-span-2 flex items-center gap-1.5 sm:col-span-1">
+        <input className={filterCls + " w-full flex-1 sm:w-[110px] sm:flex-none"} type="number" inputMode="numeric" min="0" placeholder="Min ₦" value={min} onChange={(e) => setMin(e.target.value)} aria-label="Minimum price" />
         <span className="text-muted">–</span>
-        <input className={filterCls + " w-[110px]"} type="number" min="0" placeholder="Max ₦" value={max} onChange={(e) => setMax(e.target.value)} aria-label="Maximum price" />
+        <input className={filterCls + " w-full flex-1 sm:w-[110px] sm:flex-none"} type="number" inputMode="numeric" min="0" placeholder="Max ₦" value={max} onChange={(e) => setMax(e.target.value)} aria-label="Maximum price" />
       </div>
       <label className="flex h-11 cursor-pointer items-center gap-2 rounded-md border border-[#c5c6c9] bg-white px-3 text-sm font-medium text-ink transition hover:border-ink">
-        <input type="checkbox" checked={availableOnly} onChange={(e) => setAvailableOnly(e.target.checked)} className="h-4 w-4 accent-brand-600" />
+        <input type="checkbox" checked={availableOnly} onChange={(e) => setAvailableOnly(e.target.checked)} className="h-5 w-5 shrink-0 accent-brand-600" />
         Available only
       </label>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="flex items-center gap-2 sm:ml-auto">
         <label htmlFor="sort" className="hidden whitespace-nowrap text-sm text-muted sm:block">Sort by</label>
-        <select id="sort" className={filterCls + " w-[170px]"} value={sort} onChange={(e) => setSort(e.target.value)}>
+        <select id="sort" className={filterCls + " w-full sm:w-[170px]"} aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="newest">Newest first</option>
           <option value="price-asc">Price: low to high</option>
           <option value="price-desc">Price: high to low</option>

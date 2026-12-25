@@ -5,8 +5,8 @@ import { Suspense, useEffect, useState } from "react";
 import { api, btnPrimary, inputCls, labelCls } from "@/lib/client";
 
 function Shell({ title, sub, children }: any) {
-  return <div className="mx-auto max-w-[440px] px-4 py-10 sm:py-14">
-    <div className="rounded-lg border border-line bg-white p-6 sm:p-8">
+  return <div className="mx-auto max-w-[440px] px-4 py-6 sm:py-14">
+    <div className="rounded-lg border border-line bg-white p-5 sm:p-8">
       <h1 className="text-[24px] font-bold leading-tight text-ink">{title}</h1>
       {sub && <p className="mt-1.5 text-[15px] text-muted">{sub}</p>}
       <div className="mt-6">{children}</div>
@@ -38,8 +38,8 @@ function RegisterInner() {
           </button>)}
       </div>
       <div><label className={labelCls}>Full name</label><input className={inputCls} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-      <div><label className={labelCls}>Email</label><input className={inputCls} type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-      <div><label className={labelCls}>Phone (optional)</label><input className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="0803 000 0000" /></div>
+      <div><label className={labelCls}>Email</label><input className={inputCls} type="email" inputMode="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+      <div><label className={labelCls}>Phone (optional)</label><input type="tel" inputMode="tel" autoComplete="tel" className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="0803 000 0000" /></div>
       <div><label className={labelCls}>Your campus</label>
         <select className={inputCls} value={form.campusId} onChange={(e) => setForm({ ...form, campusId: e.target.value })}>
           {campuses.map((c) => <option key={c.id} value={c.id}>{c.shortName} — {c.name} ({c.city})</option>)}
@@ -47,7 +47,7 @@ function RegisterInner() {
       <div><label className={labelCls}>Password (min. 8 characters)</label><input className={inputCls} type="password" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
       <Err e={error} />
       <button disabled={busy} className={btnPrimary + " w-full py-3"}>{busy ? "Creating account…" : role === "seller" ? "Create seller account" : "Create buyer account"}</button>
-      <p className="text-center text-sm text-gray-600">Already have an account? <Link href="/login" className="font-semibold text-brand-700 hover:underline">Log in</Link></p>
+      <p className="text-center text-sm text-gray-600">Already have an account? <Link href="/login" className="inline-flex min-h-[44px] items-center px-1 font-semibold text-brand-700 hover:underline">Log in</Link></p>
     </form>
   </Shell>;
 }
@@ -62,13 +62,13 @@ function LoginInner() {
       try { await api("/api/auth/login", { method: "POST", body: JSON.stringify(form) });
         router.push(params.get("next") || "/explore"); router.refresh();
       } catch (err: any) { setError(err.message); setBusy(false); } }}>
-      <div><label className={labelCls}>Email</label><input className={inputCls} type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+      <div><label className={labelCls}>Email</label><input className={inputCls} type="email" inputMode="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
       <div><label className={labelCls}>Password</label><input className={inputCls} type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
       <Err e={error} />
       <button disabled={busy} className={btnPrimary + " w-full py-3"}>{busy ? "Logging in…" : "Log in"}</button>
       <p className="flex justify-between text-sm">
-        <Link href="/forgot-password" className="font-semibold text-brand-700 hover:underline">Forgot password?</Link>
-        <Link href="/register" className="font-semibold text-brand-700 hover:underline">Create account</Link>
+        <Link href="/forgot-password" className="-ml-1 inline-flex min-h-[44px] items-center px-1 font-semibold text-brand-700 hover:underline">Forgot password?</Link>
+        <Link href="/register" className="-mr-1 inline-flex min-h-[44px] items-center px-1 font-semibold text-brand-700 hover:underline">Create account</Link>
       </p>
     </form>
   </Shell>;
@@ -81,10 +81,10 @@ export function ForgotForm() {
     <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true);
       try { const d = await api("/api/auth/forgot", { method: "POST", body: JSON.stringify({ email }) }); setMsg(d.message); }
       catch (err: any) { setMsg(err.message); } setBusy(false); }}>
-      <div><label className={labelCls}>Email</label><input className={inputCls} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+      <div><label className={labelCls}>Email</label><input className={inputCls} type="email" inputMode="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
       {msg && <p className="rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-900">{msg}</p>}
       <button disabled={busy} className={btnPrimary + " w-full py-3"}>{busy ? "Sending…" : "Send reset link"}</button>
-      <p className="text-center text-sm"><Link href="/login" className="font-semibold text-brand-700 hover:underline">Back to log in</Link></p>
+      <p className="text-center text-sm"><Link href="/login" className="inline-flex min-h-[44px] items-center px-1 font-semibold text-brand-700 hover:underline">Back to log in</Link></p>
     </form>
   </Shell>;
 }
@@ -171,7 +171,7 @@ function VerifyEmailInner() {
       <p className="text-center text-sm text-gray-600">
         Didn’t get the code?{" "}
         <button type="button" disabled={cooldown > 0}
-          className="font-semibold text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
+          className="inline-flex min-h-[44px] items-center px-1 font-semibold text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
           onClick={async () => { setError(""); setMsg("");
             try { const d = await api("/api/auth/resend-verification", { method: "POST", body: "{}" });
               setMsg(d.message || "A new code was sent."); setCooldown(60);
