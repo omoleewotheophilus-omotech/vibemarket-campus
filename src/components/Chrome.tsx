@@ -249,7 +249,7 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
     )}
 
     {user && !["/verify-email", "/login", "/register", "/profile"].includes(pathname) &&
-      !pathname.startsWith("/sell") &&
+      pathname !== "/sell" && !pathname.startsWith("/sell/") &&
       <PushBanner isSeller={user.role === "seller"} />}
 
     <main className="min-h-[70vh] pb-[calc(72px+env(safe-area-inset-bottom))] sm:pb-0">{children}</main>
@@ -267,11 +267,15 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
             <li><Link href="/stores" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Discover stores</Link></li>
             <li><Link href="/explore?sort=popular" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Popular on campus</Link></li>
             <li><Link href="/saved" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Saved items</Link></li>
+            <li><Link href="/campus" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Browse by campus</Link></li>
+            <li><Link href="/about" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">About VibeMarket</Link></li>
+            <li><Link href="/faq" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">FAQ</Link></li>
           </ul>
         </nav>
         <nav aria-label="Selling">
           <h3 className="text-sm font-bold text-ink">Selling</h3>
           <ul className="mt-2 text-sm text-muted">
+            <li><Link href="/sell-on-vibemarket" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">How to sell on campus</Link></li>
             <li><Link href="/register?role=seller" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Become a Seller</Link></li>
             <li><Link href="/sell" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">Seller dashboard</Link></li>
             <li><Link href="/sell/products/new" className="inline-flex min-h-[40px] items-center hover:text-brand-700 hover:underline">List a product</Link></li>

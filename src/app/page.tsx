@@ -6,6 +6,8 @@ import { publicSellerResponse } from "@/lib/trust";
 import HeroSearch from "@/components/HeroSearch";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, SITE_DESCRIPTION, abs } from "@/lib/seo";
+import { ALL_FAQS, faqJsonLd } from "@/lib/content";
+import { FaqList } from "@/components/content";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +57,12 @@ export default async function Home() {
         potentialAction: { "@type": "SearchAction",
           target: { "@type": "EntryPoint", urlTemplate: `${SITE_URL}/explore?search={search_term_string}` },
           "query-input": "required name=search_term_string" } },
+      faqJsonLd(ALL_FAQS.filter((f) => [
+        "What is VibeMarket?",
+        "How does pay on delivery work on VibeMarket?",
+        "Is it free to open a store on VibeMarket?",
+        "Which campuses does VibeMarket cover?",
+      ].includes(f.q))),
     ]} />
     <section className="border-b border-line bg-[#f7f5fb]">
       <div className="mx-auto grid max-w-site items-center gap-10 px-4 py-10 sm:py-16 lg:grid-cols-[1.15fr_.85fr] lg:px-8">
@@ -63,7 +71,7 @@ export default async function Home() {
           Everything you need, <span className="text-brand-700">right around campus.</span>
         </h1>
         <p className="mt-4 max-w-xl text-base text-[#62646a] sm:text-lg">
-          Discover products and services from students and businesses across Lagos campuses — LASUSTECH, UNILAG, LASU, YABATECH and more.
+          Discover products and services from students and businesses across Lagos campuses — LASUSTECH, UNILAG, LASU, YABATECH and more. Order in-app, inspect at a campus meetup, then pay on delivery.
         </p>
         <HeroSearch />
         <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
@@ -85,9 +93,11 @@ export default async function Home() {
             <div className="rounded-lg border border-line bg-white p-6">
               <h2 className="text-base font-bold text-ink">Now open across Lagos campuses</h2>
               <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm text-[#62646a]">
-                {["LASUSTECH, Ikorodu", "UNILAG, Akoka", "LASU, Ojo", "YABATECH, Yaba", "LASUED", "Pan-Atlantic University", "Caleb University", "Anchor University"].map((c) => (
-                  <li key={c} className="flex items-center gap-2">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />{c}
+                {[["LASUSTECH, Ikorodu", "lasustech"], ["UNILAG, Akoka", "unilag"], ["LASU, Ojo", "lasu"], ["YABATECH, Yaba", "yabatech"], ["LASUED", "lasued"], ["Pan-Atlantic University", "pau"], ["Caleb University", "caleb"], ["Anchor University", "anchor"]].map(([label, slug]) => (
+                  <li key={slug}>
+                    <Link href={`/campus/${slug}`} className="flex min-h-[32px] items-center gap-2 hover:text-brand-700 hover:underline">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />{label}
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -126,11 +136,28 @@ export default async function Home() {
         : <EmptyState title="No stores yet" text="Student storefronts will show up here. Got something to sell? Your store can be live in minutes, and listings publish immediately." action={sellCta} />}
     </Section>
 
+    <Section title="Questions about VibeMarket" href="/faq">
+      <FaqList faqs={ALL_FAQS.filter((f) => [
+        "What is VibeMarket?",
+        "How does pay on delivery work on VibeMarket?",
+        "Is it free to open a store on VibeMarket?",
+        "Which campuses does VibeMarket cover?",
+      ].includes(f.q))} />
+      <p className="mt-4 flex flex-wrap gap-x-2 gap-y-2">
+        {[["LASUSTECH", "lasustech"], ["UNILAG", "unilag"], ["LASU", "lasu"], ["YABATECH", "yabatech"], ["LASUED", "lasued"], ["All campuses", null]].map(([label, slug]) => (
+          <Link key={label} href={slug ? `/campus/${slug}` : "/campus"}
+            className="inline-flex min-h-[40px] items-center rounded-full border border-[#c5c6c9] bg-white px-3.5 py-1.5 text-sm font-medium text-[#404145] transition hover:border-brand-600 hover:text-brand-700">
+            {label}
+          </Link>
+        ))}
+      </p>
+    </Section>
+
     <section className="mx-auto max-w-site px-4 pb-14 lg:px-8">
       <div className="rounded-lg border border-line bg-[#f7f5fb] px-5 py-7 sm:px-6 sm:py-8 sm:flex sm:items-center sm:justify-between sm:gap-8">
         <div>
           <h3 className="text-xl font-bold text-ink">Shop your campus, or every campus in Lagos</h3>
-          <p className="mt-1.5 max-w-2xl text-[15px] text-[#62646a]">Order in-app, chat with the seller, arrange delivery or campus collection, and pay them directly. From LASUSTECH and UNILAG to LASU, YABATECH and beyond.</p>
+          <p className="mt-1.5 max-w-2xl text-[15px] text-[#62646a]">Order in-app, chat with the seller, agree a campus meetup, inspect the item, then pay on delivery. From LASUSTECH and UNILAG to LASU, YABATECH and beyond.</p>
         </div>
         <Link href="/explore" className="mt-5 inline-flex min-h-[44px] shrink-0 items-center rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white transition hover:bg-brand-700 sm:mt-0">Explore the marketplace</Link>
       </div>

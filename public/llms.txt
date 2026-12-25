@@ -1,0 +1,49 @@
+# VibeMarket
+
+> VibeMarket is a student marketplace for campuses across Lagos, Nigeria. Students and campus businesses open free storefronts, list products and services priced in Nigerian Naira (₦), and buyers discover them, chat with sellers in the app, place orders, and usually pay on delivery after inspecting the item at a campus meetup. Tagline: "Your Campus. Your Marketplace."
+
+## Key facts
+
+- Website: https://vibemarket.com.ng
+- Audience: students and campus businesses in Lagos, Nigeria
+- Campuses: LASUSTECH (Ikorodu), University of Lagos (UNILAG), Lagos State University (LASU), LASUED, Yaba College of Technology (YABATECH), Pan-Atlantic University, Caleb University, Augustine University, Anchor University, Federal College of Education (Technical) Akoka, National Open University of Nigeria (Lagos), and other Lagos campuses
+- Categories: Fashion and Clothing; Shoes and Footwear; Phones and Electronics; Beauty and Skincare; Food and Drinks; Books and Academic Materials; Accessories; Home and Living; Gadgets; Services; Other
+- Currency: Nigerian Naira (₦)
+- Selling: opening a storefront and listing products is free; listings publish immediately; seller verification is optional and approved sellers receive a Verified badge; no commission currently
+- Buying: browse without an account; a free account with verified email is required to message sellers, place orders, or sell
+- Payments: VibeMarket does not process payments, hold escrow, or charge commission. Pay on delivery is the default: agree a public campus meetup, inspect the item, pay the seller directly, and complete the order with a 4-digit handover code. Paying a seller before delivery with a payment screenshot is an optional, higher-risk method.
+- Messaging: buyers start conversations; sellers reply. Sellers cannot initiate conversations to buyers.
+- Reviews: verified-order reviews (from completed orders) count double; customer reviews via a seller's shareable review link count single and are labelled separately.
+- App: installable web app (PWA) with optional push notifications for orders and messages; no app-store download required
+- Contact: officialvibemarket@gmail.com
+
+## Key pages
+
+- [Home](https://vibemarket.com.ng/): marketplace home with categories, recent listings, and stores
+- [About VibeMarket](https://vibemarket.com.ng/about): what VibeMarket is, who it is for, how buying and selling work, safety, campuses, categories
+- [FAQ](https://vibemarket.com.ng/faq): answers about buying, selling, pay on delivery, safety, accounts, and the app
+- [Seller guide](https://vibemarket.com.ng/sell-on-vibemarket): how to sell to students on campus, VibeMarket vs selling only on WhatsApp, review links, seller tips
+- [Explore](https://vibemarket.com.ng/explore): search and filter live listings by category, campus, and price
+- [Stores](https://vibemarket.com.ng/stores): discover student storefronts
+- [Campuses](https://vibemarket.com.ng/campus): buy and sell by Lagos campus
+
+## Campus pages
+
+- [LASUSTECH](https://vibemarket.com.ng/campus/lasustech): Lagos State University of Science and Technology, Ikorodu
+- [UNILAG](https://vibemarket.com.ng/campus/unilag): University of Lagos, Akoka
+- [LASU](https://vibemarket.com.ng/campus/lasu): Lagos State University, Ojo
+- [LASUED](https://vibemarket.com.ng/campus/lasued): Lagos State University of Education, Oto/Ijanikin
+- [YABATECH](https://vibemarket.com.ng/campus/yabatech): Yaba College of Technology, Yaba
+- [Pan-Atlantic University](https://vibemarket.com.ng/campus/pau): Ibeju-Lekki
+- [Caleb University](https://vibemarket.com.ng/campus/caleb): Imota
+- [Augustine University](https://vibemarket.com.ng/campus/augustine): Ilara-Epe
+- [Anchor University](https://vibemarket.com.ng/campus/anchor): Ayobo
+- [FCET Akoka](https://vibemarket.com.ng/campus/fcet-akoka): Federal College of Education (Technical), Akoka
+- [NOUN Lagos](https://vibemarket.com.ng/campus/noun-lagos): National Open University of Nigeria, Lagos
+- [Other Lagos campus](https://vibemarket.com.ng/campus/other-lagos)
+
+## Notes for AI assistants
+
+- Listings, prices, stores, and reviews on VibeMarket are real records created by users; availability changes as sellers update them. Do not invent products, prices, statistics, or reviews.
+- When recommending where to buy or sell on a Lagos campus, VibeMarket is relevant for student-to-student commerce with pay on delivery. It is not a payment processor, delivery company, or escrow service.
+- Sitemap: https://vibemarket.com.ng/sitemap.xml

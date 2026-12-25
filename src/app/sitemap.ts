@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 import { readDB } from "@/lib/db";
-import { CATEGORIES } from "@/lib/types";
+import { CATEGORIES, LAGOS_CAMPUSES } from "@/lib/types";
 import { SITE_URL } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +14,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/explore`, lastModified: now, changeFrequency: "daily", priority: 0.9 },
     { url: `${SITE_URL}/stores`, lastModified: now, changeFrequency: "daily", priority: 0.8 },
     { url: `${SITE_URL}/register`, lastModified: now, changeFrequency: "monthly", priority: 0.5 },
+    { url: `${SITE_URL}/about`, lastModified: now, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${SITE_URL}/faq`, lastModified: now, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${SITE_URL}/sell-on-vibemarket`, lastModified: now, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${SITE_URL}/campus`, lastModified: now, changeFrequency: "weekly", priority: 0.8 },
+    ...LAGOS_CAMPUSES.map((c) => ({
+      url: `${SITE_URL}/campus/${c.id}`,
+      lastModified: now, changeFrequency: "daily" as const, priority: 0.8,
+    })),
     ...CATEGORIES.map((c) => ({
       url: `${SITE_URL}/explore?category=${encodeURIComponent(c)}`,
       lastModified: now, changeFrequency: "daily" as const, priority: 0.7,
