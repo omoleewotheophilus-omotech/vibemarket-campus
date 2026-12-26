@@ -47,7 +47,12 @@ export function foundingSummary(db: DB) {
 /* ---------- Seller onboarding checklist ---------- */
 export interface ChecklistStep {
   key: string; label: string; hint: string; done: boolean; href: string; cta: string;
+  /** Optional steps can be skipped with "Skip for now" — they never lock progress. */
+  optional: boolean; skipped: boolean;
 }
+/** Steps a seller may skip. Verify-email, create-store and first product are
+ *  the real path to selling; everything else is optional polish. */
+export const SKIPPABLE_STEPS = ["store_profile", "three_products", "share_link", "notifications"];
 export interface OnboardingChecklist {
   steps: ChecklistStep[]; doneCount: number; total: number; percent: number;
   complete: boolean; nextStep: ChecklistStep | null; dismissed: boolean;
@@ -63,7 +68,7 @@ export function onboardingChecklist(
 ): OnboardingChecklist {
   const store = db.stores.find((s) => s.ownerId === user.id) || null;
   const productCount = db.products.filter((p) => p.sellerId === user.id).length;
-  const steps: ChecklistStep[] = [
+  const steps = [
     { key: "verify_email", label: "Verify your email", done: opts.emailVerified,
       hint: "Enter the 6-digit code we sent you so you can create your store and list products.",
       href: "/verify-email", cta: "Verify email" },
@@ -87,13 +92,19 @@ export function onboardingChecklist(
     { key: "notifications", label: "Turn on notifications", done: opts.pushDevices > 0,
       hint: "Get a push alert the moment a buyer messages you or places an order.",
       href: "/sell#notifications", cta: "Turn on notifications" },
-  ];
+  ] as ChecklistStep[];
+  const skipped = new Set(user.onboarding?.skippedSteps || []);
+  for (const step of steps as ChecklistStep[]) {
+    step.optional = SKIPPABLE_STEPS.includes(step.key);
+    step.skipped = !step.done && skipped.has(step.key);
+  }
   const doneCount = steps.filter((s) => s.done).length;
+  const resolved = steps.filter((s) => s.done || (s as ChecklistStep).skipped).length;
   return {
     steps, doneCount, total: steps.length,
-    percent: Math.round((doneCount / steps.length) * 100),
-    complete: doneCount === steps.length,
-    nextStep: steps.find((s) => !s.done) || null,
+    percent: Math.round((resolved / steps.length) * 100),
+    complete: resolved === steps.length,
+    nextStep: steps.find((s) => !s.done && !(s as ChecklistStep).skipped) || null,
     dismissed: !!user.onboarding?.dismissedAt,
   };
 }

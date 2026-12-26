@@ -683,6 +683,22 @@ if (CLAIM) {
   check("checklist undismiss works", r.data.onboarding.dismissed === false);
   r = await seller("/api/me/onboarding", { method: "POST", body: { action: "bogus" } });
   check("unknown onboarding action 400", r.status === 400, `got ${r.status}`);
+  // skippable optional steps (2026-12-26 UX): skip/unskip, required steps refuse
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "skip", step: "notifications" } });
+  check("skip optional step remembered", r.status === 200 &&
+    r.data.onboarding.steps.find((x) => x.key === "notifications").skipped === true &&
+    r.data.onboarding.steps.find((x) => x.key === "notifications").optional === true, JSON.stringify(r.data));
+  check("skipped step is not next step", r.data.onboarding.nextStep?.key !== "notifications");
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "skip", step: "create_store" } });
+  check("required step cannot be skipped", r.status === 400, `got ${r.status}`);
+  r = await seller("/api/me/onboarding", { method: "POST", body: { action: "unskip", step: "notifications" } });
+  check("unskip restores step", r.status === 200 &&
+    r.data.onboarding.steps.find((x) => x.key === "notifications").skipped === false);
+  // dashboard exposes both share links for the sheet UI
+  r = await seller("/api/seller/dashboard");
+  check("dashboard store+review links present",
+    r.data.storeLink === `https://vibemarket.com.ng/store/${store.slug}` &&
+    r.data.reviewLink === `https://vibemarket.com.ng/review/${store.slug}`, JSON.stringify({ s: r.data.storeLink, r: r.data.reviewLink }));
   // founding badge public on storefront + product + home
   const anon5 = client();
   r = await anon5(`/api/stores/${store.slug}`);

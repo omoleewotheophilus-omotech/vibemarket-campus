@@ -64,6 +64,15 @@ const baseDb = (over = {}) => ({ users: [], campuses: [], stores: [], products: 
   const dismissed = g.onboardingChecklist(db, { ...doneUser, onboarding: { dismissedAt: iso(t0) } },
     { emailVerified: true, pushDevices: 1 });
   assert.equal(dismissed.dismissed, true);
+  // skippable optional steps never lock progress
+  const skipUser = { ...user, onboarding: { skippedSteps: ["store_profile", "three_products", "share_link", "notifications"] } };
+  const bareStore = store(9, { ownerId: "u1" });
+  db = baseDb({ users: [skipUser], stores: [bareStore], products: [prod(1)] });
+  c = g.onboardingChecklist(db, skipUser, { emailVerified: true, pushDevices: 0 });
+  assert.equal(c.steps.find((x) => x.key === "store_profile").skipped, true);
+  assert.equal(c.steps.find((x) => x.key === "store_profile").optional, true);
+  assert.equal(c.steps.find((x) => x.key === "verify_email").optional, false);
+  assert.equal(c.nextStep, null); assert.equal(c.complete, true);
 }
 
 // --- digest stats, due sellers, inactivity ---

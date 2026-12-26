@@ -10,10 +10,10 @@ export default function OnboardingChecklist({ initial }: { initial: any }) {
   const [busy, setBusy] = useState(false);
   if (!data || data.dismissed) return null;
 
-  async function act(action: string) {
+  async function act(action: string, step?: string) {
     setBusy(true);
     try {
-      const d = await api("/api/me/onboarding", { method: "POST", body: JSON.stringify({ action }) });
+      const d = await api("/api/me/onboarding", { method: "POST", body: JSON.stringify({ action, step }) });
       setData(d.onboarding);
     } catch { /* keep current state */ } finally { setBusy(false); }
   }
@@ -40,7 +40,7 @@ export default function OnboardingChecklist({ initial }: { initial: any }) {
         <div className="min-w-0">
           <h2 className="text-lg font-bold">Set up your store</h2>
           <p className="mt-0.5 text-sm text-muted">
-            {data.doneCount} of {data.total} steps done — finish setup to start getting orders.</p>
+            {data.doneCount} of {data.total} steps done. Optional steps can be skipped — nothing here locks your store.</p>
         </div>
         <button disabled={busy} onClick={() => act("dismiss")} aria-label="Dismiss setup checklist"
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-gray-100 hover:text-ink">
@@ -55,7 +55,7 @@ export default function OnboardingChecklist({ initial }: { initial: any }) {
 
       <ol className="mt-4 space-y-2">
         {data.steps.map((step: any) => (
-          <li key={step.key} className={`flex items-start gap-3 rounded-lg border px-3.5 py-3 ${
+          <li key={step.key} className={`flex flex-wrap items-start gap-3 rounded-lg border px-3.5 py-3 ${
             step.done ? "border-line bg-gray-50" : "border-brand-100 bg-brand-50/50"}`}>
             <span aria-hidden="true" className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${
               step.done ? "bg-green-600 text-white" : "border-2 border-brand-300 bg-white text-brand-700"}`}>
@@ -63,11 +63,19 @@ export default function OnboardingChecklist({ initial }: { initial: any }) {
             </span>
             <span className="min-w-0 flex-1">
               <span className={`block text-sm font-semibold ${step.done ? "text-muted line-through" : "text-ink"}`}>
-                {step.label}</span>
-              {!step.done && <span className="mt-0.5 block text-[13px] leading-snug text-muted">{step.hint}</span>}
+                {step.label}{step.skipped && <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-muted">Skipped</span>}
+                {!step.done && step.optional && !step.skipped && <span className="ml-2 text-[11px] font-semibold uppercase tracking-wide text-muted">Optional</span>}</span>
+              {!step.done && !step.skipped && <span className="mt-0.5 block text-[13px] leading-snug text-muted">{step.hint}</span>}
+              {!step.done && step.optional && (
+                <button type="button" disabled={busy}
+                  onClick={() => act(step.skipped ? "unskip" : "skip", step.key)}
+                  className="-ml-2 inline-flex min-h-[44px] items-center whitespace-nowrap px-2 text-[13px] font-semibold text-brand-700 hover:underline">
+                  {step.skipped ? "Undo skip" : "Skip for now"}</button>)}
             </span>
-            {!step.done && data.nextStep?.key === step.key && (
-              <Link href={step.href} className={`${btnPrimary} shrink-0 !px-4 !py-2 text-sm`}>{step.cta}</Link>)}
+            {!step.done && !step.skipped && data.nextStep?.key === step.key && (
+              <Link href={step.href} className={`${btnPrimary} ml-9 w-[calc(100%-2.25rem)] shrink-0 !px-4 !py-2 text-sm sm:ml-0 sm:w-auto`}>{step.cta}</Link>)}
+            {!step.done && step.skipped && (
+              <Link href={step.href} className="inline-flex min-h-[44px] shrink-0 items-center px-2 text-sm font-semibold text-brand-700 hover:underline">Do it</Link>)}
           </li>
         ))}
       </ol>

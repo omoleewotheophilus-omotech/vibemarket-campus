@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { mutate, readDB } from "@/lib/db";
 import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
 import { emailVerificationEnabled, passwordResetEmail, sellerDigestEmail, sendMail, smtpConfigured, verificationEmail } from "@/lib/mail";
-import { backupCsv, buildBackupExport, digestText, estimateDbBytes, foundingRank, foundingSummary, isFoundingStore, onboardingChecklist, sellerDigest, sellersDueDigest, sellersDueInactivityNudge } from "@/lib/growth";
+import { backupCsv, buildBackupExport, digestText, estimateDbBytes, foundingRank, foundingSummary, isFoundingStore, onboardingChecklist, sellerDigest, sellersDueDigest, sellersDueInactivityNudge, SKIPPABLE_STEPS } from "@/lib/growth";
 import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
 import { BUYER_REVIEW_TAGS, CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
 import { buyerRating, buyerReviewFor, isBuyerReviewRevealed, isReviewVisible, orderReviewsRevealed, publicSellerResponse, reliability, reviewRevealAt, reviewSummary, sellerResponse, visibleReviews } from "@/lib/trust";
@@ -534,13 +534,18 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
     }
     if (route === "me/onboarding" && method === "POST") {
       const action = str(body.action, 20);
-      if (!["shared", "dismiss", "undismiss"].includes(action)) return err("Unknown onboarding action.");
+      if (!["shared", "dismiss", "undismiss", "skip", "unskip"].includes(action)) return err("Unknown onboarding action.");
+      const stepKey = str(body.step, 40);
+      if ((action === "skip" || action === "unskip") && !SKIPPABLE_STEPS.includes(stepKey))
+        return err("That step cannot be skipped — it is needed to start selling.");
       await mutate((db) => {
         const u = db.users.find((x) => x.id === user.id)!;
         u.onboarding = u.onboarding || {};
         if (action === "shared") u.onboarding.sharedLinkAt = now();
         if (action === "dismiss") u.onboarding.dismissedAt = now();
         if (action === "undismiss") u.onboarding.dismissedAt = undefined;
+        if (action === "skip") u.onboarding.skippedSteps = [...new Set([...(u.onboarding.skippedSteps || []), stepKey])];
+        if (action === "unskip") u.onboarding.skippedSteps = (u.onboarding.skippedSteps || []).filter((k) => k !== stepKey);
       });
       const db = await readDB();
       const me = db.users.find((x) => x.id === user.id)!;

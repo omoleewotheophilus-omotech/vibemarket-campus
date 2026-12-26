@@ -49,7 +49,7 @@ export interface User { id:string; name:string; email:string; passwordHash:strin
   lastActiveAt?:string;
   /** Seller onboarding checklist state (steps themselves are derived from
    *  real account/store/product state; only share + dismiss are stored). */
-  onboarding?:{ sharedLinkAt?:string; dismissedAt?:string };
+  onboarding?:{ sharedLinkAt?:string; dismissedAt?:string; skippedSteps?:string[] };
   /** Seller re-engagement: opt-out + last-sent stamps prevent spam. */
   notificationPrefs?:{ sellerDigest?:boolean };
   lastDigestAt?:string; lastInactivityNudgeAt?:string; }

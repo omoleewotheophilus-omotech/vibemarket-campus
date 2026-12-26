@@ -22,7 +22,7 @@ function RegisterInner({ role: roleParam, next }: { role?: string; next?: string
   const [form, setForm] = useState({ name: "", email: "", password: "", phone: "", campusId: "lasustech" });
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => { api("/api/bootstrap").then((d) => setCampuses(d.campuses)).catch(() => {}); }, []);
-  return <Shell title="Create your account" sub="Join VibeMarket — your campus marketplace across Lagos.">
+  return <Shell title="Create your account" sub="Join VibeMarket — your campus marketplace across Lagos. Only your name, email, campus and a password are needed; store details come later and can be skipped.">
     <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
       try { await api("/api/auth/register", { method: "POST", body: JSON.stringify({ ...form, role }) });
         const requested = next;
@@ -180,6 +180,12 @@ function VerifyEmailInner() {
         </button>
       </p>
       <p className="text-center text-[13px] text-muted">Check your spam folder if the email does not arrive within a few minutes.</p>
+      <p className="rounded-lg bg-gray-50 px-4 py-3 text-center text-[13px] leading-relaxed text-gray-600">
+        Email verification is required before you can open a store, list products, message or order —
+        it keeps fake accounts out. You can browse now and verify later.
+        <Link href="/explore" className="ml-1 inline-flex min-h-[44px] items-center px-1 font-semibold text-brand-700 hover:underline">
+          Do this later — browse first</Link>
+      </p>
     </form>
   </Shell>;
 }
