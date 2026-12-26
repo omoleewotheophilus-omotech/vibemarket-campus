@@ -62,6 +62,19 @@ discovery, saving, ordering (incl. idempotency), buyer-initiated chat, web-push 
 confirmation, fulfilment → completion, notifications, authorization checks
 (other users cannot read orders/threads/proofs), and campus filtering.
 
+## Homepage hero showcase — fair rotation
+The hero rotates real listed products (2x2 tiles, crossfade every 3s, pause on
+hover/touch, static with prefers-reduced-motion, pool refreshed every 60s so a
+new listing joins without a reload). Selection (`src/lib/showcase.ts`) is
+round-robin across stores: round 1 takes at most one product per store, round
+2 a second, and so on — a store with 40 listings cannot fill the hero while
+another waits. Inside each round, listings under 24h / 7d / 30d old get a
+decaying recency boost and stores opened in the last 14 days get a new-seller
+boost, so a new seller's first product enters the first cycle near the front
+even among 200+ listings, then settles into the normal rotation as the boost
+decays. Views count only a little (capped). Pool capped at 24. "Recently
+added" uses the same fairness idea (max 2 per store while others wait).
+
 ## Growth features
 - **Seller onboarding checklist** (dashboard + profile): steps derived from real state (verify email, create store, logo + description, 1st/3rd product, share link, notifications), progress %, next-step CTA, dismiss remembered, celebratory completion.
 - **Founding Sellers:** first 50 stores by creation order get a Founding Seller badge automatically (storefront, product seller card, store/product cards). Full admin can grant/revoke/reset founding and feature/unfeature stores (Admin → Stores, audit-logged); featured stores/products appear on the homepage and campus pages, hidden when none are featured.

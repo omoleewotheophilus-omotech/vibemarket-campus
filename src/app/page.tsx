@@ -5,6 +5,8 @@ import { EmptyState, ProductCard, Section, StoreCard, productGrid } from "@/comp
 import { publicSellerResponse, reliability, reviewSummary, visibleReviews } from "@/lib/trust";
 import { foundingSummary, isFoundingStore } from "@/lib/growth";
 import HeroSearch from "@/components/HeroSearch";
+import HeroShowcase from "@/components/HeroShowcase";
+import { selectShowcasePool, fairSectionOrder } from "@/lib/showcase";
 import JsonLd from "@/components/JsonLd";
 import { SITE_URL, SITE_DESCRIPTION, abs } from "@/lib/seo";
 import { ALL_FAQS, faqJsonLd } from "@/lib/content";
@@ -39,7 +41,17 @@ export default async function Home() {
       rating: reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null };
   };
   const avail = db.products.filter((p) => p.isAvailable);
-  const recent = [...avail].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
+  // Recently added, fairly ordered: newest first but max 2 per store while
+  // other stores wait, so one active seller cannot fill the section.
+  const recent = fairSectionOrder(
+    [...avail].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), 8, 2);
+  const storeCreated = new Map(db.stores.map((st) => [st.id, st.createdAt]));
+  const showcase = selectShowcasePool(avail, storeCreated, { cap: 24 }).map((p) => {
+    const store = db.stores.find((st) => st.id === p.storeId);
+    const campus = db.campuses.find((c) => c.id === p.campusId);
+    return { id: p.id, name: p.name, price: p.price, image: p.images?.[0] || null,
+      storeName: store?.name || "Store", campus: campus?.shortName || "", category: p.category };
+  });
   const popular = [...avail].sort((a, b) =>
     (b.views + db.savedProducts.filter((s) => s.productId === b.id).length * 3) -
     (a.views + db.savedProducts.filter((s) => s.productId === a.id).length * 3)).slice(0, 8);
@@ -96,14 +108,8 @@ export default async function Home() {
           ))}
         </p>
         </div>
-        <div className="hidden lg:block" aria-hidden="true">
-          {recent.filter((p) => p.images?.[0]).length >= 2 ? (
-            <div className="grid grid-cols-2 gap-4">
-              {recent.filter((p) => p.images?.[0]).slice(0, 4).map((p, i) => (
-                <img key={p.id} src={p.images[0]} alt="" className={`aspect-[4/3] w-full rounded-lg border border-line object-cover ${i % 2 ? "mt-6" : ""}`} />
-              ))}
-            </div>
-          ) : (
+        <div className="min-w-0">
+          {showcase.length >= 2 ? <HeroShowcase initial={showcase} /> : (
             <div className="rounded-lg border border-line bg-white p-6">
               <h2 className="text-base font-bold text-ink">Now open across Lagos campuses</h2>
               <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm text-[#62646a]">

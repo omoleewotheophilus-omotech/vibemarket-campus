@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { mutate, readDB } from "@/lib/db";
 import { createSession, currentUser, destroySession, hashPassword, isEmailVerified, newId, publicUser, sha256, verifyPassword } from "@/lib/auth";
 import { emailVerificationEnabled, passwordResetEmail, sellerDigestEmail, sendMail, smtpConfigured, verificationEmail } from "@/lib/mail";
+import { selectShowcasePool } from "@/lib/showcase";
 import { backupCsv, buildBackupExport, digestText, estimateDbBytes, foundingRank, foundingSummary, isFoundingStore, onboardingChecklist, sellerDigest, sellersDueDigest, sellersDueInactivityNudge, SKIPPABLE_STEPS } from "@/lib/growth";
 import { flushPushQueue, pushConfigured, queuePush, vapidPublicKey } from "@/lib/push";
 import { BUYER_REVIEW_TAGS, CATEGORIES, DB, FULL_ADMIN_EMAIL, ORDER_TRANSITIONS, Order, OrderStatus, Product, Store, slugify } from "@/lib/types";
@@ -250,6 +251,19 @@ async function handlerInner(req: NextRequest, ctx: { params: Promise<{ path: str
         stores: stores.slice(0, 12).map((s) => enrichStore(db, s)),
         categoryCounts: CATEGORIES.map((c) => ({ name: c, count: avail.filter((p) => p.category === c).length })),
         campuses: db.campuses });
+    }
+    if (route === "home/showcase" && method === "GET") {
+      // Fair hero rotation pool (lib/showcase.ts): one product per store per
+      // round, recency + new-seller boost, capped for performance.
+      const db = await readDB();
+      const storeCreated = new Map(db.stores.map((st) => [st.id, st.createdAt]));
+      const pool = selectShowcasePool(db.products.filter((p) => p.isAvailable), storeCreated, { cap: 24 });
+      return ok({ items: pool.map((p) => {
+        const store = db.stores.find((st) => st.id === p.storeId);
+        const campus = db.campuses.find((c) => c.id === p.campusId);
+        return { id: p.id, name: p.name, price: p.price, image: p.images?.[0] || null,
+          storeName: store?.name || "Store", campus: campus?.shortName || "", category: p.category };
+      }) });
     }
     if (route === "products" && method === "GET") {
       const db = await readDB();
