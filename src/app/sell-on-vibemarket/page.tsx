@@ -8,7 +8,7 @@ import JsonLd from "@/components/JsonLd";
 export const metadata: Metadata = {
   title: "How to Sell to Students on Campus — Seller Guide",
   description:
-    "Open a free VibeMarket storefront and sell to students on Lagos campuses: list products in ₦, receive chats and orders, confirm meetups, get paid on delivery, and collect reviews.",
+    "Open a free VibeMarket storefront, sell to Lagos campus students, receive in-app orders and get paid on delivery after buyers inspect items.",
   alternates: { canonical: "/sell-on-vibemarket" },
   openGraph: {
     title: "Sell on VibeMarket — Your Campus. Your Marketplace.",

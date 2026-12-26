@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { abs, OG_IMAGE } from "@/lib/seo";
 const title = "Explore Products and Services on Lagos Campuses";
-const description = "Browse fashion, shoes, phones, beauty, food, textbooks, gadgets and student services across LASUSTECH, UNILAG, LASU, YABATECH and other Lagos campuses. Filter by category, campus and price in ₦.";
+const description = "Browse fashion, phones, food, books and services from student sellers at LASUSTECH, UNILAG, LASU and other Lagos campuses. Pay on delivery.";
 export const metadata: Metadata = { title, description,
   alternates: { canonical: abs("/explore") },
   openGraph: { title: `${title} · VibeMarket`, description, url: abs("/explore"),

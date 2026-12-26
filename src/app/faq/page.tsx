@@ -8,11 +8,11 @@ import JsonLd from "@/components/JsonLd";
 export const metadata: Metadata = {
   title: "VibeMarket FAQ — Buying, Selling, Pay on Delivery and Safety",
   description:
-    "Answers about VibeMarket, the Lagos campus student marketplace: how buying and selling work, pay on delivery with a handover code, reviews, email verification, notifications, and installing the app.",
+    "How VibeMarket works: buying, selling, pay on delivery with a handover code, reviews, safety and installing the app on Lagos campuses.",
   alternates: { canonical: "/faq" },
   openGraph: {
     title: "VibeMarket FAQ — Your Campus. Your Marketplace.",
-    description: "How buying, selling, pay on delivery, reviews, and safety work on VibeMarket, the Lagos campus student marketplace.",
+    description: "How buying, selling, pay on delivery, reviews and safety work on VibeMarket, the Lagos campus student marketplace for LASUSTECH and UNILAG.",
     type: "website", url: abs("/faq"),
   },
 };

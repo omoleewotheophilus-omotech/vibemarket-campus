@@ -18,7 +18,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const campus = campusBySlug(slug);
   if (!campus) return { title: "Campus not found" };
   const title = `Buy and Sell on ${campus.shortName} Campus — ${campus.name}`;
-  const description = `Shop student sellers at ${campus.name} (${campus.shortName}), ${campus.city}, on VibeMarket. Fashion, phones, food, books and services priced in ₦, with in-app chat, orders, and pay on delivery.`;
+  const description = `Buy and sell at ${campus.shortName}, ${campus.city}, on VibeMarket — student stores for fashion, phones, food, books and services in ₦. Pay on delivery.`;
   return {
     title, description,
     alternates: { canonical: `/campus/${campus.id}` },

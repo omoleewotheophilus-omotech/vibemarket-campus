@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const { p, store, campus } = data;
   const title = `${p.name} — ${formatNaira(p.price)}`;
   const description = metaDescription(p.description,
-    `${p.name} for ${formatNaira(p.price)}${store ? ` from ${store.name}` : ""}${campus ? ` at ${campus.shortName}` : ""} on VibeMarket, the Lagos campus marketplace.`);
+    `${p.name} for ${formatNaira(p.price)}${store ? ` from ${store.name}` : ""}${campus ? ` at ${campus.shortName}` : ""} on VibeMarket, the Lagos campus marketplace. Chat in-app, inspect at a campus meetup, then pay on delivery.`);
   const url = abs(`/product/${p.id}`);
   const image = ogImageFor(p.images?.[0]);
   return {
@@ -71,6 +71,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             item: abs(`/product/${p.id}`) },
         ] },
     ]} />
-    <ProductDetail id={id} />
+    <ProductDetail id={id} initialName={p.name} />
   </>;
 }

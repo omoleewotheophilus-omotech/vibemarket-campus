@@ -15,9 +15,9 @@ function Shell({ title, sub, children }: any) {
 }
 const Err = ({ e }: { e: string }) => e ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{e}</p> : null;
 
-function RegisterInner() {
-  const router = useRouter(); const params = useSearchParams();
-  const [role, setRole] = useState(params.get("role") === "seller" ? "seller" : "buyer");
+function RegisterInner({ role: roleParam, next }: { role?: string; next?: string }) {
+  const router = useRouter();
+  const [role, setRole] = useState(roleParam === "seller" ? "seller" : "buyer");
   const [campuses, setCampuses] = useState<any[]>([]);
   const [form, setForm] = useState({ name: "", email: "", password: "", phone: "", campusId: "lasustech" });
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
@@ -25,7 +25,7 @@ function RegisterInner() {
   return <Shell title="Create your account" sub="Join VibeMarket — your campus marketplace across Lagos.">
     <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
       try { await api("/api/auth/register", { method: "POST", body: JSON.stringify({ ...form, role }) });
-        const requested = params.get("next");
+        const requested = next;
         const dest = requested && requested.startsWith("/") && !requested.startsWith("//")
           ? requested : (role === "seller" ? "/sell/store" : "/explore");
         router.push(`/verify-email?next=${encodeURIComponent(dest)}`); router.refresh();
@@ -51,16 +51,16 @@ function RegisterInner() {
     </form>
   </Shell>;
 }
-export const RegisterForm = () => <Suspense><RegisterInner /></Suspense>;
+export const RegisterForm = (props: { role?: string; next?: string }) => <RegisterInner {...props} />;
 
-function LoginInner() {
-  const router = useRouter(); const params = useSearchParams();
+function LoginInner({ next }: { next?: string }) {
+  const router = useRouter();
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   return <Shell title="Welcome back" sub="Log in to shop, sell and track your orders.">
     <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError("");
       try { await api("/api/auth/login", { method: "POST", body: JSON.stringify(form) });
-        router.push(params.get("next") || "/explore"); router.refresh();
+        router.push(next && next.startsWith("/") && !next.startsWith("//") ? next : "/explore"); router.refresh();
       } catch (err: any) { setError(err.message); setBusy(false); } }}>
       <div><label className={labelCls}>Email</label><input className={inputCls} type="email" inputMode="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
       <div><label className={labelCls}>Password</label><input className={inputCls} type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
@@ -73,7 +73,7 @@ function LoginInner() {
     </form>
   </Shell>;
 }
-export const LoginForm = () => <Suspense><LoginInner /></Suspense>;
+export const LoginForm = (props: { next?: string }) => <LoginInner {...props} />;
 
 export function ForgotForm() {
   const [email, setEmail] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);

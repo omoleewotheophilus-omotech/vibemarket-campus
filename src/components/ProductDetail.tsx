@@ -9,7 +9,7 @@ import { formatRelative, listedLabel } from "@/lib/time";
 import ShareButton from "@/components/ShareButton";
 import MessageSellerButton from "@/components/MessageSellerButton";
 
-export default function ProductDetail({ id }: { id: string }) {
+export default function ProductDetail({ id, initialName }: { id: string; initialName?: string }) {
   const router = useRouter();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
@@ -28,7 +28,9 @@ export default function ProductDetail({ id }: { id: string }) {
   }, [id]);
 
   if (error) return <div className="mx-auto max-w-2xl px-4 py-16 text-center"><h1 className="text-2xl font-bold">Product not found</h1><p className="text-gray-600 mt-2">{error}</p><Link href="/explore" className="mt-5 inline-flex rounded-md bg-brand-600 px-5 py-2.5 font-semibold text-white">Explore products</Link></div>;
-  if (!data) return <p className="py-16 text-center text-muted">Loading product…</p>;
+  if (!data) return <div className="mx-auto max-w-site px-4 py-6 sm:py-8 lg:px-8">
+    <h1 className="vm-wrap text-[22px] font-bold leading-tight sm:text-3xl">{initialName || "Product"}</h1>
+    <p className="py-10 text-muted">Loading product…</p></div>;
   const p = data.product, store = data.store;
 
   async function toggleSave() {

@@ -12,11 +12,11 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Lagos Campuses on VibeMarket — Buy and Sell by Campus",
   description:
-    "Browse VibeMarket by Lagos campus: LASUSTECH, UNILAG, LASU, LASUED, YABATECH, Pan-Atlantic, Caleb, Augustine, Anchor, FCET Akoka, and NOUN Lagos. Free storefronts, listings in ₦, pay on delivery.",
+    "Browse VibeMarket by Lagos campus — LASUSTECH, UNILAG, LASU, YABATECH and more. Free student storefronts, listings in ₦ and pay on delivery.",
   alternates: { canonical: "/campus" },
   openGraph: {
     title: "Lagos Campuses on VibeMarket",
-    description: "Buy and sell with students on your Lagos campus. Free storefronts, in-app orders, pay on delivery after inspecting the item.",
+    description: "Buy and sell with students on your Lagos campus on VibeMarket. Free storefronts, in-app orders and pay on delivery after inspecting the item.",
     type: "website", url: abs("/campus"),
   },
 };

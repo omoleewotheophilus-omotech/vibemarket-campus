@@ -40,7 +40,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { store, campus, products } = data;
   const title = `${store.name}${campus ? ` — ${campus.shortName}` : ""}`;
   const description = metaDescription(store.description,
-    `${store.name} on VibeMarket, the Lagos campus marketplace${campus ? ` at ${campus.shortName}, ${campus.city}` : ""}. ${products.length} product${products.length === 1 ? "" : "s"} listed — shop and chat in-app.`);
+    `${store.name} on VibeMarket, the Lagos campus marketplace${campus ? ` at ${campus.shortName}, ${campus.city}` : ""}. ${products.length} product${products.length === 1 ? "" : "s"} listed — shop, chat and order in-app, pay on delivery.`);
   const url = abs(`/store/${store.slug}`);
   const image = ogImageFor(store.coverUrl || store.logoUrl);
   return { title, description, alternates: { canonical: url },

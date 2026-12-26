@@ -9,7 +9,7 @@ import JsonLd from "@/components/JsonLd";
 export const metadata: Metadata = {
   title: "What is VibeMarket? Lagos Campus Student Marketplace",
   description:
-    "VibeMarket is a student marketplace for Lagos campuses: free storefronts, listings in ₦, in-app chat and orders, and pay on delivery after inspecting the item at a campus meetup.",
+    "VibeMarket is the Lagos campus student marketplace: free storefronts, listings in ₦, in-app chat and orders, and pay on delivery after inspection.",
   alternates: { canonical: "/about" },
   openGraph: {
     title: "What is VibeMarket? — Your Campus. Your Marketplace.",
